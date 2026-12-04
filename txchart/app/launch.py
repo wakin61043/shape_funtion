@@ -1,4 +1,4 @@
-"""開啟獨立的看盤視窗：優先用 Edge／Chrome 的 app 模式（沒有網址列），找不到就用預設瀏覽器。"""
+"""開啟獨立的看盤視窗：用 Chrome 的 app 模式（沒有網址列、分頁，只有看盤畫面）。"""
 
 from __future__ import annotations
 
@@ -7,7 +7,6 @@ import os
 import shutil
 import subprocess
 import sys
-import webbrowser
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -16,14 +15,10 @@ log = logging.getLogger(__name__)
 def _candidates() -> list[str]:
     if sys.platform == "win32":
         roots = [os.environ.get(k, "") for k in ("PROGRAMFILES(X86)", "PROGRAMFILES", "LOCALAPPDATA")]
-        rel = [r"Microsoft\Edge\Application\msedge.exe", r"Google\Chrome\Application\chrome.exe"]
-        return [str(Path(r) / p) for p in rel for r in roots if r]
+        return [str(Path(r) / r"Google\Chrome\Application\chrome.exe") for r in roots if r]
     if sys.platform == "darwin":
-        return [
-            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-        ]
-    return [p for p in (shutil.which(n) for n in ("google-chrome", "chromium", "microsoft-edge")) if p]
+        return ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"]
+    return [p for p in (shutil.which(n) for n in ("google-chrome", "chromium")) if p]
 
 
 def open_window(url: str, profile_dir: Path) -> None:
@@ -37,5 +32,4 @@ def open_window(url: str, profile_dir: Path) -> None:
             )
             log.info("已用 %s 開啟看盤視窗", Path(exe).name)
             return
-    log.info("找不到 Edge／Chrome，改用預設瀏覽器")
-    webbrowser.open(url)
+    print(f"找不到 Chrome，請自行用 Chrome 開啟 {url}")
