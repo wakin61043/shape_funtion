@@ -52,3 +52,33 @@ main { position: relative; flex: 1; min-height: 0; }
 }
 .layer:has(input:checked) { color: var(--text); border-color: #3a4552; background: #1c232c; }
 .layer input { accent-color: var(--accent); margin: 0; }
+.gear {
+  background: transparent; color: var(--muted); border: 1px solid var(--line); border-radius: 6px;
+  padding: 4px 10px; cursor: pointer; font: inherit;
+}
+.gear:hover, .gear[aria-expanded="true"] { color: var(--text); border-color: #3a4552; background: #1c232c; }
+.panel {
+  position: absolute; top: 0; right: 0; bottom: 0; width: 320px; max-width: 100%; z-index: 5;
+  background: var(--panel); border-left: 1px solid var(--line); overflow-y: auto;
+  padding: 12px 16px 16px; box-shadow: -8px 0 24px rgba(0,0,0,0.35);
+}
+.panel[hidden] { display: none; }
+.panel-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 15px; }
+.panel-note { color: var(--muted); font-size: 12px; margin: 12px 0 0; }
+.link { background: none; border: 0; color: var(--accent); cursor: pointer; font: inherit; font-size: 12px; padding: 2px 4px; }
+.mod { border-top: 1px solid var(--line); padding: 10px 0 6px; }
+.mod.off .field { opacity: 0.45; }
+.mod-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+.mod-head label { display: flex; gap: 6px; align-items: center; font-weight: 600; cursor: pointer; }
+.field { display: grid; grid-template-columns: 1fr 76px; gap: 2px 8px; align-items: center; margin: 6px 0; }
+.field label { color: var(--text); font-size: 13px; }
+.field input[type="number"] {
+  width: 76px; background: var(--bg); color: var(--text); border: 1px solid var(--line);
+  border-radius: 4px; padding: 3px 6px; font: inherit; font-variant-numeric: tabular-nums;
+}
+.field input:invalid { border-color: var(--up); }
+.field .range { grid-column: 2; color: var(--muted); font-size: 11px; text-align: right; }
+.field.bool { grid-template-columns: auto 1fr; }
+.field .help { grid-column: 1 / -1; color: var(--muted); font-size: 11.5px; line-height: 1.35; }
+input[type="checkbox"] { accent-color: var(--accent); }
+@media (min-width: 900px) { .with-panel #chart, .with-panel .empty { right: 320px; } }

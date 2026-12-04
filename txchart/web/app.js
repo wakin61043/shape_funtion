@@ -7,7 +7,6 @@
   const VISIBLE_BARS = 160;
 
   let tf = 5;
-  try { tf = Number(localStorage.getItem('tf')) || 5; } catch (_) {}
   let prevClose = null; // 上一盤收盤，用來算漲跌
   let lastBar = null;
 
@@ -133,7 +132,7 @@
   const tfBtns = [...document.querySelectorAll('#tfs button')];
   function selectTf(next) {
     tf = next;
-    try { localStorage.setItem('tf', String(tf)); } catch (_) {}
+    saveSettings({ tf });
     tfBtns.forEach((b) => b.setAttribute('aria-selected', String(Number(b.dataset.tf) === tf)));
     load();
   }
@@ -168,15 +167,29 @@
     es.addEventListener('error', () => showStatus({ state: 'off' }));
   }
 
-  // 給步驟三的分析圖層使用
+  // 設定存在程式端的 settings.json，所有視窗共用、重開沿用
+  async function saveSettings(patch) {
+    try {
+      const res = await fetch('/api/settings', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch),
+      });
+      return await res.json();
+    } catch (_) { return null; }
+  }
+
+  // 給分析圖層使用
   window.txchart = {
     chart, candles, volume, LWC,
     get tf() { return tf; },
     bars: () => [...barsByTime.values()].sort((a, b) => a.time - b.time),
-    onBars: [], onReload: [],
+    onBars: [], onReload: [], saveSettings,
   };
 
-  tfBtns.forEach((b) => b.setAttribute('aria-selected', String(Number(b.dataset.tf) === tf)));
-  load().then(loadPrevClose);
-  connect();
+  (async () => {
+    try { tf = (await (await fetch('/api/settings')).json()).tf || 5; } catch (_) {}
+    tfBtns.forEach((b) => b.setAttribute('aria-selected', String(Number(b.dataset.tf) === tf)));
+    await load();
+    loadPrevClose();
+    connect();
+  })();
 })();

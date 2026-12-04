@@ -54,7 +54,7 @@
               ctx.strokeRect(x1 + 0.5, y1 + 0.5, x2 - x1, y2 - y1);
               ctx.globalAlpha = 1;
             } else if (s.label) {
-              label(ctx, s.label, s.end == null ? x2 - 6 : x1 + 4, (y1 + y2) / 2, c.text, s.end == null);
+              label(ctx, s.label, s.end == null ? x2 - 6 : Math.max(x1, 0) + 4, (y1 + y2) / 2, c.text, s.end == null);
             }
           } else if (!back && s.kind === 'hline') {
             const x1 = X(s.start, W), x2 = X(s.end, W), y = Y(s.price);
@@ -94,44 +94,153 @@
   candles.attachPrimitive(prim);
   const markers = LWC.createSeriesMarkers(candles, []);
 
-  // ---- 圖層開關 -------------------------------------------------------------
-  const DEFAULT_ON = ['ob', 'sr'];
-  let enabled;
-  try { enabled = JSON.parse(localStorage.getItem('layers')) || DEFAULT_ON; } catch (_) { enabled = DEFAULT_ON; }
+  // ---- 設定：圖層開關（上方膠囊）與參數面板（右側） -------------------------
+  let modules = [];
+  let settings = { enabled: [], params: {} };
+  const chips = document.getElementById('layers');
+  const panel = document.getElementById('panel');
+  const body = document.getElementById('panel-body');
+  const gear = document.getElementById('gear');
 
-  async function buildToggles() {
-    const mods = await (await fetch('/api/modules')).json();
-    const box = document.getElementById('layers');
-    box.innerHTML = '';
-    for (const m of mods) {
+  function setPanel(open) {
+    panel.hidden = !open;
+    gear.setAttribute('aria-expanded', String(open));
+    document.getElementById('chart-wrap').classList.toggle('with-panel', open); // 寬螢幕時讓出空間，最新 K 不被遮住
+  }
+  gear.addEventListener('click', () => setPanel(panel.hidden));
+  document.getElementById('panel-close').addEventListener('click', () => setPanel(false));
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setPanel(false); });
+
+  async function post(url, data) {
+    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+    return res.json();
+  }
+  async function apply(patch, url = '/api/settings') {
+    try { settings = await post(url, patch); } catch (_) { return; }
+    render();
+    refresh();
+  }
+  const isOn = (k) => settings.enabled.includes(k);
+  const toggle = (k, on) => apply({ enabled: modules.map((m) => m.key).filter((x) => (x === k ? on : isOn(x))) });
+
+  function render() {
+    // 上方膠囊
+    chips.innerHTML = '';
+    for (const m of modules) {
       const lab = document.createElement('label');
       lab.className = 'layer';
       const cb = document.createElement('input');
       cb.type = 'checkbox';
-      cb.checked = enabled.includes(m.key);
-      cb.addEventListener('change', () => {
-        enabled = mods.map((x) => x.key).filter((k) => (k === m.key ? cb.checked : enabled.includes(k)));
-        try { localStorage.setItem('layers', JSON.stringify(enabled)); } catch (_) {}
-        refresh();
-      });
+      cb.checked = isOn(m.key);
+      cb.addEventListener('change', () => toggle(m.key, cb.checked));
       lab.append(cb, document.createTextNode(m.name));
-      box.append(lab);
+      chips.append(lab);
+    }
+    // 參數面板：輸入中的欄位不重畫，避免游標跳掉
+    if (body.contains(document.activeElement) && document.activeElement.tagName === 'INPUT' && document.activeElement.type === 'number') {
+      body.querySelectorAll('.mod').forEach((sec) => sec.classList.toggle('off', !isOn(sec.dataset.key)));
+      body.querySelectorAll('.mod-on').forEach((cb) => (cb.checked = isOn(cb.dataset.key)));
+      return;
+    }
+    body.innerHTML = '';
+    for (const m of modules) {
+      const sec = document.createElement('section');
+      sec.className = 'mod' + (isOn(m.key) ? '' : ' off');
+      sec.dataset.key = m.key;
+      const head = document.createElement('div');
+      head.className = 'mod-head';
+      const lab = document.createElement('label');
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.className = 'mod-on';
+      cb.dataset.key = m.key;
+      cb.checked = isOn(m.key);
+      cb.addEventListener('change', () => toggle(m.key, cb.checked));
+      const name = document.createElement('span');
+      name.textContent = m.name;
+      lab.append(cb, name);
+      const reset = document.createElement('button');
+      reset.type = 'button';
+      reset.className = 'link';
+      reset.textContent = '恢復預設';
+      reset.addEventListener('click', () => apply({ module: m.key }, '/api/settings/reset'));
+      head.append(lab, reset);
+      sec.append(head);
+      for (const p of m.params) sec.append(field(m.key, p, settings.params[m.key]?.[p.key] ?? p.default));
+      body.append(sec);
     }
   }
 
-  // ---- 取資料 ---------------------------------------------------------------
+  const pending = {};
+  let timer = null;
+  function queue(mod, key, value) {
+    (pending[mod] ||= {})[key] = value;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      const params = { ...pending };
+      for (const k of Object.keys(pending)) delete pending[k];
+      apply({ params });
+    }, 400);
+  }
+
+  function field(mod, p, value) {
+    const row = document.createElement('div');
+    row.className = 'field';
+    const id = `p-${mod}-${p.key}`;
+    const lab = document.createElement('label');
+    lab.htmlFor = id;
+    lab.textContent = p.label;
+    let input;
+    if (p.type === 'bool') {
+      row.classList.add('bool');
+      input = document.createElement('input');
+      input.type = 'checkbox';
+      input.checked = !!value;
+      input.addEventListener('change', () => queue(mod, p.key, input.checked));
+      row.append(input, lab);
+    } else {
+      input = document.createElement('input');
+      input.type = 'number';
+      Object.assign(input, { min: p.min, max: p.max, step: p.step ?? (p.type === 'int' ? 1 : 0.1), value });
+      input.addEventListener('input', () => { if (input.value !== '' && input.checkValidity()) queue(mod, p.key, Number(input.value)); });
+      input.addEventListener('blur', () => { input.value = settings.params[mod]?.[p.key] ?? value; });
+      const range = document.createElement('span');
+      range.className = 'range';
+      range.textContent = `${p.min}～${p.max}`;
+      row.append(lab, input, range);
+    }
+    input.id = id;
+    if (p.help) {
+      const h = document.createElement('div');
+      h.className = 'help';
+      h.textContent = p.help;
+      row.append(h);
+    }
+    return row;
+  }
+
+  async function init() {
+    try {
+      [modules, settings] = await Promise.all([
+        fetch('/api/modules').then((r) => r.json()),
+        fetch('/api/settings').then((r) => r.json()),
+      ]);
+    } catch (_) { return; }
+    render();
+    refresh();
+  }
+
+  // ---- 取圖形 ---------------------------------------------------------------
   let seq = 0;
   async function refresh() {
     const my = ++seq;
     const tf = tx.tf;
     let data = { overlays: {} };
-    if (enabled.length) {
-      try {
-        data = await (await fetch(`/api/overlays?tf=${tf}&on=${enabled.join(',')}`)).json();
-      } catch (_) { return; }
-    }
+    try {
+      data = await (await fetch(`/api/overlays?tf=${tf}`)).json();
+    } catch (_) { return; }
     if (my !== seq || tf !== tx.tf) return; // 已有較新的請求
-    const all = Object.values(data.overlays).flat();
+    const all = Object.values(data.overlays || {}).flat();
     prim.set(all.filter((s) => s.kind !== 'marker'));
     markers.setMarkers(
       all.filter((s) => s.kind === 'marker')
@@ -158,6 +267,5 @@
     lastTime = newest;
   });
 
-  buildToggles();
-  refresh();
+  init();
 })();
