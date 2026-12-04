@@ -2,6 +2,7 @@
 
 - GET /                    看盤頁面
 - GET /api/bars?tf=5       指定週期全部 K 棒
+- GET /api/overlays?tf=5[&until=秒]  分析圖層；until 為畫面右緣 K 棒時間（拖回過去時）
 - GET /api/status          合約、連線狀態
 - GET /api/stream          Server-Sent Events：bars（只含變動的 K 棒）、reset、status
 
@@ -15,6 +16,7 @@ import logging
 import queue
 import threading
 import time
+from collections import OrderedDict
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -76,36 +78,53 @@ def shape_to_json(shape) -> dict[str, Any]:
     raise TypeError(type(shape))
 
 
-def compute_overlays(
-    store: CandleStore, tf: int, enabled: list[str], params: dict | None = None
-) -> dict[str, list[dict]]:
-    """用已完成的 K 棒計算（最後一根仍在變動，不納入，避免圖形一直跳）。"""
-    bars = store.bars(tf)[:-1][-ANALYSIS_BARS:]
-    result = run_analysis(bars, enabled, params)
+def completed_bars(series: list[Bar], until: int | None = None) -> list[Bar]:
+    """已完成的 K 棒（最後一根仍在變動，不納入，避免圖形一直跳）。
+
+    until（與前端相同的「台北時間當 UTC」秒數）表示使用者把圖拖回過去：只取到畫面右緣那根為止，
+    圖層就像當時即時看盤一樣，從那個時間點往回分析。
+    """
+    done = series[:-1]
+    if until is not None:
+        done = [b for b in done if _ts(b.time) <= until]
+    return done
+
+
+def compute_overlays(bars: list[Bar], enabled: list[str], params: dict | None = None) -> dict[str, list[dict]]:
+    result = run_analysis(bars[-ANALYSIS_BARS:], enabled, params)
     return {k: [shape_to_json(s) for s in v] for k, v in result.items()}
 
 
 class OverlayCache:
-    """同一週期、同一組已完成 K 棒、同一版設定只算一次（多個視窗或重複請求共用）。"""
+    """同一週期、同一組 K 棒、同一版設定只算一次（多個視窗、重複請求、來回拖曳共用）。"""
+
+    MAX_ENTRIES = 64
 
     def __init__(self, store: CandleStore, settings: SettingsStore):
         self.store = store
         self.settings = settings
         self._lock = threading.Lock()
-        self._cache: dict[int, tuple[tuple, dict]] = {}
+        self._cache: OrderedDict[tuple, tuple[tuple, dict]] = OrderedDict()
 
-    def get(self, tf: int) -> dict[str, list[dict]]:
+    def get(self, tf: int, until: int | None = None) -> dict[str, list[dict]]:
         series = self.store.bars(tf)
-        done = series[:-1]
+        done = completed_bars(series, until)
+        # 拖到最新一根（或更右邊）就等同即時模式，共用同一份快取
+        anchored = len(done) < len(series) - 1
+        slot = (tf, _ts(done[-1].time) if anchored and done else None)
         key = (len(done), done[-1].time if done else None, done[-1].close if done else None, self.settings.version)
         with self._lock:
-            hit = self._cache.get(tf)
+            hit = self._cache.get(slot)
             if hit and hit[0] == key:
+                self._cache.move_to_end(slot)
                 return hit[1]
         cfg = self.settings.get()
-        data = compute_overlays(self.store, tf, cfg["enabled"], cfg["params"])
+        data = compute_overlays(done, cfg["enabled"], cfg["params"])
         with self._lock:
-            self._cache[tf] = (key, data)
+            self._cache[slot] = (key, data)
+            self._cache.move_to_end(slot)
+            while len(self._cache) > self.MAX_ENTRIES:
+                self._cache.popitem(last=False)
         return data
 
 
@@ -224,11 +243,13 @@ def make_handler(source: DataSource, broadcaster: Broadcaster, settings: Setting
                 return self._json({"tf": tf, "bars": [bar_to_json(b) for b in bars]})
             if url.path == "/api/overlays":
                 try:
-                    tf = int(parse_qs(url.query).get("tf", ["5"])[0])
-                    data = overlays.get(tf)
+                    q = parse_qs(url.query)
+                    tf = int(q.get("tf", ["5"])[0])
+                    until = int(q["until"][0]) if q.get("until", [""])[0] else None
+                    data = overlays.get(tf, until)
                 except (ValueError, KeyError):
                     return self._json({"error": "參數錯誤"}, HTTPStatus.BAD_REQUEST)
-                return self._json({"tf": tf, "overlays": data})
+                return self._json({"tf": tf, "until": until, "overlays": data})
             if url.path == "/api/modules":
                 return self._json([m.describe() for m in MODULES.values()])
             if url.path == "/api/settings":

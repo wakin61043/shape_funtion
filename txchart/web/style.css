@@ -42,6 +42,12 @@ main { position: relative; flex: 1; min-height: 0; }
   font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px;
 }
 .legend b { color: var(--text); font-weight: 600; margin-right: 10px; }
+.anchor {
+  position: absolute; top: 6px; left: 50%; transform: translateX(-50%); z-index: 4; cursor: pointer;
+  padding: 3px 10px; font-size: 12px; border-radius: 4px; font-variant-numeric: tabular-nums;
+  color: var(--accent); background: var(--panel); border: 1px solid var(--accent);
+}
+.anchor:hover { filter: brightness(1.2); }
 .empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); }
 .foot { padding: 2px 16px; font-size: 11px; color: var(--muted); background: var(--panel); border-top: 1px solid var(--line); }
 .foot a { color: var(--muted); }
