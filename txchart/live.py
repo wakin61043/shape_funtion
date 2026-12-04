@@ -98,6 +98,7 @@ class LiveFeed:
         self._thread: threading.Thread | None = None
         self._client = None
         self._dedup = SerialDeduper()
+        self.connected = False
 
     def start(self) -> None:
         self._thread = threading.Thread(target=self._run, name="fugle-live", daemon=True)
@@ -125,6 +126,7 @@ class LiveFeed:
 
     def _handle_disconnect(self, *args) -> None:
         log.warning("WebSocket 斷線：%s", args)
+        self.connected = False
         self._disconnected.set()
 
     def _connect_once(self) -> None:
@@ -140,6 +142,7 @@ class LiveFeed:
         for after_hours in (False, True):
             client.subscribe({"channel": "trades", "symbol": self.symbol, "afterHours": after_hours})
         log.info("已訂閱 %s 即時成交（日盤＋夜盤）", self.symbol)
+        self.connected = True
         if self.on_connected:
             self.on_connected()
 

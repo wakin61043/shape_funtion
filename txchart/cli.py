@@ -3,6 +3,7 @@
     txchart contract                 顯示目前近月合約
     txchart verify --days 5          比對自行合成的 5/10/60 分 K 與富果官方 K
     txchart watch --tf 5             即時顯示指定週期的 K 棒更新
+    txchart app                      開啟看盤視窗（--demo 不需金鑰）
 """
 
 from __future__ import annotations
@@ -92,6 +93,47 @@ def cmd_watch(gw: FugleGateway, args) -> int:
     return 0
 
 
+def cmd_app(args) -> int:
+    from pathlib import Path
+
+    from .app.launch import open_window
+    from .app.server import ChartServer
+
+    if args.demo:
+        from .demo import DemoService
+
+        source = DemoService(history_days=args.days)
+    else:
+        try:
+            key = get_api_key()
+        except ConfigError as exc:
+            print(exc, file=sys.stderr)
+            print("沒有金鑰也可以先用 --demo 預覽畫面。", file=sys.stderr)
+            return 2
+        source = MarketDataService(key, history_days=args.days)
+
+    print("載入資料中…")
+    source.start()
+    server = ChartServer(source, port=args.port)
+    server.start()
+    print(f"看盤程式已啟動：{server.url}（關閉視窗或按 Ctrl+C 結束）")
+    if not args.no_window:
+        open_window(server.url, Path.home() / ".txchart" / "browser-profile")
+    b = server.broadcaster
+    try:
+        while True:
+            time.sleep(1)
+            # 視窗全部關閉 10 秒後自動結束
+            if not args.no_window and b.had_client and b.client_count == 0 and time.monotonic() - b.last_client_seen > 10:
+                print("視窗已關閉，結束程式")
+                break
+    except KeyboardInterrupt:
+        pass
+    server.stop()
+    source.stop()
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="txchart", description="台指期資料層工具")
     parser.add_argument("-v", "--verbose", action="store_true")
@@ -103,12 +145,19 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("watch", help="即時顯示 K 棒")
     p.add_argument("--tf", type=int, choices=(1, 5, 10, 60), default=5)
     p.add_argument("--days", type=int, default=5)
+    p = sub.add_parser("app", help="開啟看盤視窗")
+    p.add_argument("--demo", action="store_true", help="用隨機資料預覽，不需要 API 金鑰")
+    p.add_argument("--days", type=int, default=10, help="回補幾天的歷史 K")
+    p.add_argument("--port", type=int, default=8765)
+    p.add_argument("--no-window", action="store_true", help="只啟動伺服器，不自動開視窗")
     args = parser.parse_args(argv)
 
     logging.basicConfig(
         level=logging.DEBUG if args.verbose else logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+    if args.cmd == "app":
+        return cmd_app(args)
     try:
         gw = FugleGateway(get_api_key())
     except ConfigError as exc:

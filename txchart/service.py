@@ -16,10 +16,15 @@ from .contracts import SETTLEMENT_CUTOFF, Contract, pick_front_month
 from .fugle_api import FugleGateway
 from .history import fetch_today, load_minutes
 from .live import LiveFeed, Trade
-from .sessions import TAIPEI, TIMEFRAMES, Session, bucket_start
+from .sessions import TAIPEI, TIMEFRAMES, Session, bucket_start, current_session
 from .store import CandleStore
 
 log = logging.getLogger(__name__)
+
+
+def session_label() -> str:
+    sess = current_session()
+    return sess.value if sess else "closed"
 
 
 def resolve_front_month(gw: FugleGateway, now: datetime | None = None) -> Contract:
@@ -52,6 +57,14 @@ class MarketDataService:
         self._stop.set()
         if self._feed:
             self._feed.stop()
+
+    def status(self) -> dict:
+        connected = bool(self._feed and self._feed.connected)
+        return {
+            "symbol": self.contract.symbol if self.contract else None,
+            "state": "live" if connected else "connecting",
+            "session": session_label(),
+        }
 
     # ---- 內部 -------------------------------------------------------------
     def _load_contract(self) -> None:

@@ -6,8 +6,8 @@
 
 | 步驟 | 內容 | 狀態 |
 |---|---|---|
-| 一 | 資料層：近月判斷、歷史回補、即時成交、1 分 → 5/10/60 分 K 合成 | ✅ 本次 |
-| 二 | 看盤程式骨架（Lightweight Charts） | 待辦 |
+| 一 | 資料層：近月判斷、歷史回補、即時成交、1 分 → 5/10/60 分 K 合成 | ✅ 完成 |
+| 二 | 看盤程式骨架（Lightweight Charts） | ✅ 完成 |
 | 三 | 分析模組（訂單塊、斐波那契、支撐壓力、型態） | 待辦 |
 | 四 | 圖層開關、參數與設定存檔 | 待辦 |
 
@@ -25,6 +25,8 @@ copy .env.example .env      # Mac: cp .env.example .env，再填入 FUGLE_API_KE
 ## 使用
 
 ```bash
+python -m txchart app               # 開啟看盤視窗（Windows 用 .venv\Scripts\python）
+python -m txchart app --demo        # 不需金鑰，用隨機資料預覽畫面
 python -m txchart contract          # 顯示目前近月合約
 python -m txchart verify --days 5   # 合成的 5/10/60 分 K 與富果官方 K 逐根比對
 python -m txchart watch --tf 5      # 盤中即時列印 5 分 K 更新
@@ -41,6 +43,16 @@ python -m txchart watch --tf 5      # 盤中即時列印 5 分 K 更新
   斷線會自動重連並回補今天的 1 分 K；重送的成交依序號去重。
 - **給看盤程式的介面**：`MarketDataService.store`（`CandleStore`）提供 `bars(tf)`、
   `subscribe(fn(tf, bar, is_new))`（只更新最後一根）、`subscribe_reset(fn)`（啟動／換月時整批重畫）。
+
+## 看盤視窗
+
+`app` 會在本機啟動一個只對 127.0.0.1 開放的小伺服器，並用 Edge／Chrome 的 app 模式開一個獨立視窗
+（找不到就用預設瀏覽器）。關閉視窗 10 秒後程式自動結束。
+
+- 上方：合約、最新價、相對上一盤收盤的漲跌（紅漲綠跌）、週期切換、連線狀態與台北時間
+- 週期切換：按鈕或鍵盤 1／2／3／4 對應 1、5、10、60 分，選擇會被記住
+- 滑鼠移到 K 棒上，左上角顯示該根開高低收量
+- 圖表元件為 TradingView Lightweight Charts™ 5.2.1（Apache 2.0），已內附於 `txchart/web/vendor/`，不需連 CDN
 
 ## 已知限制
 
