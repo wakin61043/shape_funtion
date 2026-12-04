@@ -1,0 +1,122 @@
+"""命令列工具。
+
+    txchart contract                 顯示目前近月合約
+    txchart verify --days 5          比對自行合成的 5/10/60 分 K 與富果官方 K
+    txchart watch --tf 5             即時顯示指定週期的 K 棒更新
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+import time
+from datetime import datetime
+
+from .aggregate import resample
+from .config import ConfigError, get_api_key
+from .fugle_api import FugleGateway
+from .history import fetch_history
+from .models import Bar
+from .service import MarketDataService, resolve_front_month
+from .sessions import TAIPEI
+
+
+def _fmt(bar: Bar) -> str:
+    return (
+        f"{bar.time:%Y-%m-%d %H:%M}  O {bar.open:>8.0f}  H {bar.high:>8.0f}  "
+        f"L {bar.low:>8.0f}  C {bar.close:>8.0f}  V {bar.volume:>7.0f}"
+    )
+
+
+def compare(ours: list[Bar], theirs: list[Bar]) -> tuple[int, list[str]]:
+    """回傳 (完全一致根數, 差異說明)。"""
+    a = {b.time: b for b in ours}
+    b = {x.time: x for x in theirs}
+    diffs: list[str] = []
+    same = 0
+    for t in sorted(set(a) | set(b)):
+        x, y = a.get(t), b.get(t)
+        if x is None:
+            diffs.append(f"{t:%m-%d %H:%M} 只有富果有")
+        elif y is None:
+            diffs.append(f"{t:%m-%d %H:%M} 只有合成有")
+        elif (x.open, x.high, x.low, x.close, x.volume) != (y.open, y.high, y.low, y.close, y.volume):
+            diffs.append(f"{t:%m-%d %H:%M} 合成 {_fmt(x)[18:]}\n{'':12}富果 {_fmt(y)[18:]}")
+        else:
+            same += 1
+    return same, diffs
+
+
+def cmd_contract(gw: FugleGateway, args) -> int:
+    c = resolve_front_month(gw)
+    print(f"近月合約：{c.symbol}（contractMonth={c.contract_month}，最後交易日 {c.end_date}）")
+    return 0
+
+
+def cmd_verify(gw: FugleGateway, args) -> int:
+    c = resolve_front_month(gw)
+    print(f"近月合約 {c.symbol}，比對最近 {args.days} 天")
+    minutes = fetch_history(gw, c, args.days, timeframe=1)
+    print(f"1 分 K：{len(minutes)} 根")
+    ok = True
+    for tf in (5, 10, 60):
+        ours = resample(minutes, tf)
+        theirs = fetch_history(gw, c, args.days, timeframe=tf)
+        same, diffs = compare(ours, theirs)
+        print(f"\n[{tf} 分 K] 一致 {same} 根，差異 {len(diffs)} 根（合成 {len(ours)}／富果 {len(theirs)}）")
+        for d in diffs[: args.show]:
+            print("  " + d)
+        ok = ok and not diffs
+    return 0 if ok else 1
+
+
+def cmd_watch(gw: FugleGateway, args) -> int:
+    svc = MarketDataService(get_api_key(), history_days=args.days, gateway=gw)
+
+    def on_bar(tf: int, bar: Bar, is_new: bool) -> None:
+        if tf == args.tf:
+            mark = "新" if is_new else "  "
+            print(f"[{datetime.now(TAIPEI):%H:%M:%S}] {mark} {_fmt(bar)}", flush=True)
+
+    svc.store.subscribe(on_bar)
+    svc.start()
+    for bar in svc.store.bars(args.tf)[-5:]:
+        print("   歷史 " + _fmt(bar))
+    print(f"監看 {svc.contract.symbol} {args.tf} 分 K，Ctrl+C 結束")
+    try:
+        while True:
+            time.sleep(1)
+    except KeyboardInterrupt:
+        svc.stop()
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="txchart", description="台指期資料層工具")
+    parser.add_argument("-v", "--verbose", action="store_true")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("contract", help="顯示近月合約")
+    p = sub.add_parser("verify", help="比對合成 K 與富果官方 K")
+    p.add_argument("--days", type=int, default=5)
+    p.add_argument("--show", type=int, default=10, help="每個週期最多列出幾筆差異")
+    p = sub.add_parser("watch", help="即時顯示 K 棒")
+    p.add_argument("--tf", type=int, choices=(1, 5, 10, 60), default=5)
+    p.add_argument("--days", type=int, default=5)
+    args = parser.parse_args(argv)
+
+    logging.basicConfig(
+        level=logging.DEBUG if args.verbose else logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+    try:
+        gw = FugleGateway(get_api_key())
+    except ConfigError as exc:
+        print(exc, file=sys.stderr)
+        return 2
+    handlers = {"contract": cmd_contract, "verify": cmd_verify, "watch": cmd_watch}
+    return handlers[args.cmd](gw, args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
