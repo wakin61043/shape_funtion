@@ -20,12 +20,18 @@
     <button data-tf="60">60分</button>
   </nav>
   <div class="layers" id="layers" aria-label="分析圖層"></div>
+  <button id="gear" class="gear" type="button" aria-controls="panel" aria-expanded="false">⚙ 分析設定</button>
   <div class="status"><span id="dot" class="dot"></span><span id="state">連線中</span><span id="clock" class="clock"></span></div>
 </header>
 <main id="chart-wrap">
   <div id="chart"></div>
   <div id="legend" class="legend"></div>
   <div id="empty" class="empty" hidden>尚無資料</div>
+  <aside id="panel" class="panel" hidden aria-label="分析設定">
+    <div class="panel-head"><strong>分析設定</strong><button id="panel-close" class="link" type="button" aria-label="關閉">✕</button></div>
+    <div id="panel-body"></div>
+    <p class="panel-note">修改會自動儲存，所有週期共用，下次開啟沿用。</p>
+  </aside>
 </main>
 <footer class="foot">圖表元件：<a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts™</a></footer>
 <script src="vendor/lightweight-charts.standalone.production.js"></script>

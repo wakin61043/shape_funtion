@@ -24,6 +24,7 @@ from urllib.parse import parse_qs, urlparse
 from ..analysis import MODULES, run as run_analysis
 from ..analysis.shapes import Box, HLine, Marker, Polyline
 from ..models import Bar
+from ..settings import SettingsStore
 from ..store import CandleStore
 
 log = logging.getLogger(__name__)
@@ -72,11 +73,37 @@ def shape_to_json(shape) -> dict[str, Any]:
     raise TypeError(type(shape))
 
 
-def compute_overlays(store: CandleStore, tf: int, enabled: list[str]) -> dict[str, list[dict]]:
+def compute_overlays(
+    store: CandleStore, tf: int, enabled: list[str], params: dict | None = None
+) -> dict[str, list[dict]]:
     """用已完成的 K 棒計算（最後一根仍在變動，不納入，避免圖形一直跳）。"""
     bars = store.bars(tf)[:-1][-ANALYSIS_BARS:]
-    result = run_analysis(bars, enabled)
+    result = run_analysis(bars, enabled, params)
     return {k: [shape_to_json(s) for s in v] for k, v in result.items()}
+
+
+class OverlayCache:
+    """同一週期、同一組已完成 K 棒、同一版設定只算一次（多個視窗或重複請求共用）。"""
+
+    def __init__(self, store: CandleStore, settings: SettingsStore):
+        self.store = store
+        self.settings = settings
+        self._lock = threading.Lock()
+        self._cache: dict[int, tuple[tuple, dict]] = {}
+
+    def get(self, tf: int) -> dict[str, list[dict]]:
+        series = self.store.bars(tf)
+        done = series[:-1]
+        key = (len(done), done[-1].time if done else None, done[-1].close if done else None, self.settings.version)
+        with self._lock:
+            hit = self._cache.get(tf)
+            if hit and hit[0] == key:
+                return hit[1]
+        cfg = self.settings.get()
+        data = compute_overlays(self.store, tf, cfg["enabled"], cfg["params"])
+        with self._lock:
+            self._cache[tf] = (key, data)
+        return data
 
 
 class Broadcaster:
@@ -160,7 +187,10 @@ class Broadcaster:
         self._stop.set()
 
 
-def make_handler(source: DataSource, broadcaster: Broadcaster):
+MAX_BODY = 64 * 1024
+
+
+def make_handler(source: DataSource, broadcaster: Broadcaster, settings: SettingsStore, overlays: OverlayCache):
     class Handler(SimpleHTTPRequestHandler):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, directory=str(WEB_DIR), **kwargs)
@@ -190,21 +220,39 @@ def make_handler(source: DataSource, broadcaster: Broadcaster):
                     return self._json({"error": "tf 必須是 1、5、10 或 60"}, HTTPStatus.BAD_REQUEST)
                 return self._json({"tf": tf, "bars": [bar_to_json(b) for b in bars]})
             if url.path == "/api/overlays":
-                q = parse_qs(url.query)
                 try:
-                    tf = int(q.get("tf", ["5"])[0])
-                    enabled = [k for k in q.get("on", [""])[0].split(",") if k]
-                    data = compute_overlays(source.store, tf, enabled)
+                    tf = int(parse_qs(url.query).get("tf", ["5"])[0])
+                    data = overlays.get(tf)
                 except (ValueError, KeyError):
                     return self._json({"error": "參數錯誤"}, HTTPStatus.BAD_REQUEST)
                 return self._json({"tf": tf, "overlays": data})
             if url.path == "/api/modules":
-                return self._json([{"key": m.key, "name": m.name, "defaults": m.defaults} for m in MODULES.values()])
+                return self._json([m.describe() for m in MODULES.values()])
+            if url.path == "/api/settings":
+                return self._json(settings.get())
             if url.path == "/api/status":
                 return self._json(source.status())
             if url.path == "/api/stream":
                 return self._stream()
             return super().do_GET()
+
+        def do_POST(self):  # noqa: N802
+            url = urlparse(self.path)
+            # 只接受 JSON，瀏覽器跨站送不了（需要 CORS 預檢，而我們不回應），避免其他網頁改設定
+            if not self.headers.get("Content-Type", "").startswith("application/json"):
+                return self._json({"error": "需要 application/json"}, HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
+            length = int(self.headers.get("Content-Length") or 0)
+            if length > MAX_BODY:
+                return self._json({"error": "內容過大"}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}")
+            except ValueError:
+                return self._json({"error": "JSON 格式錯誤"}, HTTPStatus.BAD_REQUEST)
+            if url.path == "/api/settings":
+                return self._json(settings.update(body if isinstance(body, dict) else {}))
+            if url.path == "/api/settings/reset":
+                return self._json(settings.reset_module(str(body.get("module", ""))))
+            return self._json({"error": "找不到"}, HTTPStatus.NOT_FOUND)
 
         def _stream(self) -> None:
             self.send_response(HTTPStatus.OK)
@@ -232,10 +280,14 @@ def make_handler(source: DataSource, broadcaster: Broadcaster):
 
 
 class ChartServer:
-    def __init__(self, source: DataSource, host: str = "127.0.0.1", port: int = 8765):
+    def __init__(
+        self, source: DataSource, host: str = "127.0.0.1", port: int = 8765, settings: SettingsStore | None = None
+    ):
         self.source = source
+        self.settings = settings or SettingsStore()
         self.broadcaster = Broadcaster(source)
-        handler = make_handler(source, self.broadcaster)
+        self.overlays = OverlayCache(source.store, self.settings)
+        handler = make_handler(source, self.broadcaster, self.settings, self.overlays)
         try:
             self.httpd = ThreadingHTTPServer((host, port), handler)
         except OSError:
