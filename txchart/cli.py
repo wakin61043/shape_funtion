@@ -15,7 +15,7 @@ import time
 from datetime import datetime
 
 from .aggregate import resample
-from .config import ConfigError, get_api_key
+from .config import ConfigError, ask_api_key, get_api_key, is_frozen
 from .fugle_api import FugleGateway
 from .history import fetch_history
 from .models import Bar
@@ -107,13 +107,26 @@ def cmd_app(args) -> int:
         try:
             key = get_api_key()
         except ConfigError as exc:
-            print(exc, file=sys.stderr)
-            print("沒有金鑰也可以先用 --demo 預覽畫面。", file=sys.stderr)
-            return 2
-        source = MarketDataService(key, history_days=args.days)
+            key = ask_api_key() if is_frozen() else None
+            if key is None and not is_frozen():
+                print(exc, file=sys.stderr)
+                print("沒有金鑰也可以先用 --demo 預覽畫面。", file=sys.stderr)
+                return 2
+        if key is None:
+            from .demo import DemoService
+
+            source = DemoService(history_days=args.days)
+        else:
+            source = MarketDataService(key, history_days=args.days)
 
     print("載入資料中…")
-    source.start()
+    try:
+        source.start()
+    except Exception as exc:  # noqa: BLE001
+        print(f"啟動失敗：{exc}", file=sys.stderr)
+        if is_frozen():
+            input("按 Enter 關閉視窗…")
+        return 1
     server = ChartServer(source, port=args.port)
     server.start()
     print(f"看盤程式已啟動：{server.url}（關閉視窗或按 Ctrl+C 結束）")
@@ -150,6 +163,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--days", type=int, default=10, help="回補幾天的歷史 K")
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--no-window", action="store_true", help="只啟動伺服器，不自動開視窗")
+    argv = sys.argv[1:] if argv is None else argv
+    if not argv:
+        argv = ["app"]  # 雙擊 exe（沒有參數）時直接開看盤視窗
     args = parser.parse_args(argv)
 
     logging.basicConfig(

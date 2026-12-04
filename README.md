@@ -11,7 +11,18 @@
 | 三 | 分析模組（訂單塊、斐波那契、支撐壓力、型態） | ✅ 完成 |
 | 四 | 圖層開關、參數與設定存檔 | ✅ 完成 |
 
-## 安裝
+## 最簡單：下載 exe（Windows）
+
+到 [Releases 的 latest](https://github.com/wakin61043/shape_funtion/releases/tag/latest) 下載 `TXChart.exe`，
+放到桌面雙擊即可，不需要裝 Python。
+
+- 第一次執行會在黑色視窗請你貼上富果 API 金鑰，存在 `%USERPROFILE%\.txchart\.env`，之後不再詢問；
+  直接按 Enter 則用示範資料開啟。
+- 看盤畫面用 Chrome 開啟；黑色視窗顯示連線狀態，關掉它（或關掉看盤視窗 10 秒後）程式就結束。
+- 每次 main 分支更新，GitHub 會自動在 Windows 上重新打包並更新這個下載。
+- Windows 第一次開啟未簽章的程式可能跳出 SmartScreen，按「其他資訊 → 仍要執行」。
+
+## 從原始碼安裝
 
 需要 Python 3.10 以上（Windows／Mac 皆可）。
 
