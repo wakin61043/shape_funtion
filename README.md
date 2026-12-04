@@ -10,6 +10,7 @@
 | 二 | 看盤程式骨架（Lightweight Charts） | ✅ 完成 |
 | 三 | 分析模組（訂單塊、斐波那契、支撐壓力、型態） | ✅ 完成 |
 | 四 | 圖層開關、參數與設定存檔 | ✅ 完成 |
+| 網頁版 | 手機版面、加到主畫面、密碼登入、雲端一鍵部署 | ✅ 完成 |
 | 五 | SMC/ICT 圖層：市場結構、FVG、流動性、溢價折價／OTE、VWAP；訂單塊加位移過濾與破壞塊（見 [docs/SMC_SOURCES.md](docs/SMC_SOURCES.md)） | ✅ 完成 |
 
 ## 最簡單：下載 exe（Windows）
@@ -22,6 +23,40 @@
 - 看盤畫面用 Chrome 開啟；黑色視窗顯示連線狀態，關掉它（或關掉看盤視窗 10 秒後）程式就結束。
 - 每次 main 分支更新，GitHub 會自動在 Windows 上重新打包並更新這個下載。
 - Windows 第一次開啟未簽章的程式可能跳出 SmartScreen，按「其他資訊 → 仍要執行」。
+
+## 手機看盤（網頁版）
+
+同一支程式放到雲端主機上跑，手機用瀏覽器打開、輸入密碼就能看，電腦不用開著。
+版面會依手機直放／橫放自動調整，也可以「加到主畫面」當成 App 開。
+
+**金鑰安全**：富果金鑰只存在雲端主機的環境變數裡（不在 GitHub、不在網頁裡），手機只拿得到 K 棒和圖層；
+網址對外公開，所以一定要設登入密碼（至少 8 個字），沒設密碼程式會拒絕啟動。登入一次後手機記住一年，
+猜錯密碼每次都會延遲回應。
+
+### 一次性設定（約 10 分鐘，免費、不用信用卡）
+
+1. 按這個按鈕：[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/wakin61043/shape_funtion)
+2. 用 GitHub 帳號註冊／登入 Render。
+3. 畫面會要你填兩個值：
+   - `FUGLE_API_KEY`：富果 API 金鑰
+   - `TXCHART_PASSWORD`：自己想一組手機登入用的密碼（至少 8 個字）
+4. 按 **Deploy Blueprint**，等 3～5 分鐘建置完成，Render 會給一個網址，例如 `https://txchart-xxxx.onrender.com`。
+
+### 在手機上打開
+
+1. 手機瀏覽器開上面的網址，輸入密碼。
+2. 加到主畫面（之後點圖示就像 App 一樣全螢幕開啟）：
+   - **iPhone**：Safari 下方「分享」→「加入主畫面」
+   - **Android**：Chrome 右上「⋮」→「加到主畫面」或「安裝應用程式」
+
+### 要知道的事
+
+- 免費方案 15 分鐘沒人看會休眠；下次打開約 1 分鐘喚醒，接著自動回補歷史 K 棒。畫面開著時不會休眠。
+- 免費主機重啟後設定檔會清空，但手機會記住你的週期、圖層與參數，打開時自動補回。
+- main 分支每次更新，Render 會自動重新部署。
+- 電腦的 exe 和雲端同時開，是同一把金鑰的兩條即時連線；若富果限制連線數造成其中一邊一直斷線，關掉其中一邊即可。
+- 不想用雲端：在電腦上設定 `TXCHART_PASSWORD`（寫在 `.env`）後執行 `python -m txchart serve`，
+  同一個 Wi-Fi 的手機開它印出的網址即可（這時電腦要開著，Windows 第一次會問防火牆，選允許私人網路）。
 
 ## 從原始碼安裝
 
@@ -42,6 +77,8 @@ python -m txchart app --demo        # 不需金鑰，用隨機資料預覽畫面
 python -m txchart contract          # 顯示目前近月合約
 python -m txchart verify --days 5   # 合成的 5/10/60 分 K 與富果官方 K 逐根比對
 python -m txchart watch --tf 5      # 盤中即時列印 5 分 K 更新
+python -m txchart serve             # 網頁版伺服器（手機／雲端用，需設定 TXCHART_PASSWORD）
+python -m txchart serve --demo      # 網頁版用隨機資料預覽
 ```
 
 ## 設計重點

@@ -173,6 +173,7 @@
   }
   async function apply(patch, url = '/api/settings') {
     try { settings = await post(url, patch); } catch (_) { return; }
+    tx.remember(settings);
     render();
     refresh();
   }
@@ -277,11 +278,10 @@
 
   async function init() {
     try {
-      [modules, settings] = await Promise.all([
-        fetch('/api/modules').then((r) => r.json()),
-        fetch('/api/settings').then((r) => r.json()),
-      ]);
+      // 等主程式確認過設定（雲端主機重啟時會先用手機上記住的設定補回）
+      [modules, settings] = await Promise.all([fetch('/api/modules').then((r) => r.json()), tx.ready]);
     } catch (_) { return; }
+    if (!settings) return;
     render();
     refresh();
   }

@@ -1,0 +1,15 @@
+# Render 一鍵部署設定（README 的「Deploy to Render」按鈕會讀這個檔）
+# 免費方案：15 分鐘沒人開會休眠，下次打開約 1 分鐘喚醒並自動回補 K 棒。
+services:
+  - type: web
+    name: txchart
+    runtime: docker
+    plan: free
+    region: singapore
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: FUGLE_API_KEY
+        sync: false   # 部署時在 Render 網頁上填，只存在 Render，不會進 GitHub
+      - key: TXCHART_PASSWORD
+        sync: false   # 手機登入用的密碼，至少 8 個字

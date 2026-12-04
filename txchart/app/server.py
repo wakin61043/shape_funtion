@@ -5,8 +5,10 @@
 - GET /api/overlays?tf=5[&until=秒]  分析圖層；until 為畫面右緣 K 棒時間（拖回過去時）
 - GET /api/status          合約、連線狀態
 - GET /api/stream          Server-Sent Events：bars（只含變動的 K 棒）、reset、status
+- GET/POST /login          網頁版密碼登入（有設定 TXCHART_PASSWORD 時）
+- GET /healthz             健康檢查（雲端主機用，不需登入）
 
-伺服器只綁 127.0.0.1，外部連不進來。
+桌面版只綁 127.0.0.1，外部連不進來；網頁版（txchart serve）對外開放時一定要設密碼。
 """
 
 from __future__ import annotations
@@ -28,6 +30,7 @@ from ..analysis.shapes import Box, HLine, Marker, Polyline, Text
 from ..models import Bar
 from ..settings import SettingsStore
 from ..store import CandleStore
+from .auth import PUBLIC_PATHS, Auth, login_page
 
 log = logging.getLogger(__name__)
 
@@ -212,8 +215,18 @@ class Broadcaster:
 MAX_BODY = 64 * 1024
 
 
-def make_handler(source: DataSource, broadcaster: Broadcaster, settings: SettingsStore, overlays: OverlayCache):
+def make_handler(
+    source: DataSource,
+    broadcaster: Broadcaster,
+    settings: SettingsStore,
+    overlays: OverlayCache,
+    auth: Auth | None = None,
+):
+    auth = auth or Auth(None)
+
     class Handler(SimpleHTTPRequestHandler):
+        extensions_map = {**SimpleHTTPRequestHandler.extensions_map, ".webmanifest": "application/manifest+json"}
+
         def __init__(self, *args, **kwargs):
             super().__init__(*args, directory=str(WEB_DIR), **kwargs)
 
@@ -232,8 +245,56 @@ def make_handler(source: DataSource, broadcaster: Broadcaster, settings: Setting
             self.end_headers()
             self.wfile.write(body)
 
+        def _html(self, body: bytes, status: HTTPStatus = HTTPStatus.OK, cookie: str | None = None) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            if cookie:
+                self.send_header("Set-Cookie", cookie)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _redirect(self, where: str, cookie: str | None = None) -> None:
+            self.send_response(HTTPStatus.SEE_OTHER)
+            self.send_header("Location", where)
+            self.send_header("Content-Length", "0")
+            if cookie:
+                self.send_header("Set-Cookie", cookie)
+            self.end_headers()
+
+        def _gate(self, path: str) -> bool:
+            """未登入時擋下：API 回 401，頁面導向登入頁。回傳 True 表示已處理（被擋）。"""
+            if path in PUBLIC_PATHS or auth.check_cookie(self.headers.get("Cookie")):
+                return False
+            if path.startswith("/api/"):
+                self._json({"error": "請先登入"}, HTTPStatus.UNAUTHORIZED)
+            else:
+                self._redirect("/login")
+            return True
+
+        def _login(self) -> None:
+            length = min(int(self.headers.get("Content-Length") or 0), 4096)
+            form = parse_qs(self.rfile.read(length).decode("utf-8", "replace"))
+            if not auth.enabled:
+                return self._redirect("/")
+            if auth.check_password(form.get("password", [""])[0]):
+                secure = self.headers.get("X-Forwarded-Proto", "") == "https"
+                return self._redirect("/", cookie=auth.set_cookie_header(secure))
+            return self._html(login_page("密碼錯誤"), HTTPStatus.UNAUTHORIZED)
+
+        def do_HEAD(self):  # noqa: N802
+            if self._gate(urlparse(self.path).path):
+                return
+            super().do_HEAD()
+
         def do_GET(self):  # noqa: N802
             url = urlparse(self.path)
+            if url.path == "/healthz":
+                return self._json({"ok": True})
+            if url.path == "/login":
+                return self._html(login_page()) if auth.enabled else self._redirect("/")
+            if self._gate(url.path):
+                return
             if url.path == "/api/bars":
                 try:
                     tf = int(parse_qs(url.query).get("tf", ["5"])[0])
@@ -253,7 +314,8 @@ def make_handler(source: DataSource, broadcaster: Broadcaster, settings: Setting
             if url.path == "/api/modules":
                 return self._json([m.describe() for m in MODULES.values()])
             if url.path == "/api/settings":
-                return self._json(settings.get())
+                # fresh：主機上還沒有存過設定（雲端主機重啟後會這樣），前端可用手機上記住的設定補回
+                return self._json({**settings.get(), "fresh": settings.fresh})
             if url.path == "/api/status":
                 return self._json(source.status())
             if url.path == "/api/stream":
@@ -262,6 +324,10 @@ def make_handler(source: DataSource, broadcaster: Broadcaster, settings: Setting
 
         def do_POST(self):  # noqa: N802
             url = urlparse(self.path)
+            if url.path == "/login":
+                return self._login()
+            if self._gate(url.path):
+                return
             # 只接受 JSON，瀏覽器跨站送不了（需要 CORS 預檢，而我們不回應），避免其他網頁改設定
             if not self.headers.get("Content-Type", "").startswith("application/json"):
                 return self._json({"error": "需要 application/json"}, HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
@@ -282,6 +348,7 @@ def make_handler(source: DataSource, broadcaster: Broadcaster, settings: Setting
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
             self.send_header("Connection", "keep-alive")
+            self.send_header("X-Accel-Buffering", "no")  # 雲端反向代理不要緩衝
             self.end_headers()
             q = broadcaster.add_client()
             try:
@@ -305,16 +372,25 @@ def make_handler(source: DataSource, broadcaster: Broadcaster, settings: Setting
 
 class ChartServer:
     def __init__(
-        self, source: DataSource, host: str = "127.0.0.1", port: int = 8765, settings: SettingsStore | None = None
+        self,
+        source: DataSource,
+        host: str = "127.0.0.1",
+        port: int = 8765,
+        settings: SettingsStore | None = None,
+        password: str | None = None,
+        fallback_port: bool = True,
     ):
         self.source = source
         self.settings = settings or SettingsStore()
         self.broadcaster = Broadcaster(source)
         self.overlays = OverlayCache(source.store, self.settings)
-        handler = make_handler(source, self.broadcaster, self.settings, self.overlays)
+        self.auth = Auth(password)
+        handler = make_handler(source, self.broadcaster, self.settings, self.overlays, self.auth)
         try:
             self.httpd = ThreadingHTTPServer((host, port), handler)
         except OSError:
+            if not fallback_port:
+                raise
             log.warning("埠號 %d 已被占用，改用隨機埠號", port)
             self.httpd = ThreadingHTTPServer((host, 0), handler)
         self.httpd.daemon_threads = True

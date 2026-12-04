@@ -9,8 +9,9 @@
   --accent: #4c8dff;
 }
 * { box-sizing: border-box; }
-html, body { height: 100%; margin: 0; }
+html, body { height: 100%; margin: 0; overscroll-behavior: none; }
 body {
+  height: 100dvh; -webkit-text-size-adjust: 100%;
   background: var(--bg); color: var(--text);
   font: 14px/1.4 "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", system-ui, sans-serif;
   display: flex; flex-direction: column;
@@ -18,7 +19,10 @@ body {
 .bar {
   display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
   padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--line);
+  padding-top: max(8px, env(safe-area-inset-top));
+  padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right));
 }
+button, .layer { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 .sym { display: flex; align-items: baseline; gap: 10px; min-width: 260px; }
 #symbol { font-weight: 700; font-size: 16px; }
 .price { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -88,3 +92,66 @@ main { position: relative; flex: 1; min-height: 0; }
 .field .help { grid-column: 1 / -1; color: var(--muted); font-size: 11.5px; line-height: 1.35; }
 input[type="checkbox"] { accent-color: var(--accent); }
 @media (min-width: 900px) { .with-panel #chart, .with-panel .empty { right: 320px; } }
+
+.foot { padding-bottom: max(2px, env(safe-area-inset-bottom)); }
+
+/* ---- 手機（直式、窄螢幕） ------------------------------------------------- */
+@media (max-width: 760px) {
+  body { font-size: 13px; }
+  .bar {
+    display: grid; grid-template-columns: 1fr auto; gap: 6px 8px;
+    grid-template-areas: "sym status" "tfs gear" "layers layers";
+    padding: 6px 10px; padding-top: max(6px, env(safe-area-inset-top));
+    padding-left: max(10px, env(safe-area-inset-left)); padding-right: max(10px, env(safe-area-inset-right));
+  }
+  .sym { grid-area: sym; min-width: 0; gap: 8px; flex-wrap: wrap; }
+  #symbol { font-size: 14px; }
+  .price { font-size: 19px; }
+  .chg { font-size: 12px; }
+  .status { grid-area: status; margin-left: 0; gap: 6px; font-size: 12px; justify-self: end; }
+  .clock { display: none; }
+  .tfs { grid-area: tfs; }
+  .tfs button { flex: 1; padding: 7px 0; font-size: 14px; }
+  .gear { grid-area: gear; padding: 7px 10px; }
+  .wide { display: none; }
+  .layers {
+    grid-area: layers; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none;
+    margin: 0 -10px; padding: 0 10px 2px; -webkit-overflow-scrolling: touch;
+  }
+  .layers::-webkit-scrollbar { display: none; }
+  .layer { flex: none; padding: 5px 11px; white-space: nowrap; }
+  .legend { top: 4px; left: 8px; right: 56px; font-size: 11px; line-height: 1.5; }
+  .legend b { margin-right: 6px; }
+  .anchor { top: auto; bottom: 34px; max-width: 92%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* 設定面板改成從下方拉起 */
+  .panel {
+    top: auto; left: 0; width: 100%; height: 72%; border-left: 0; border-top: 1px solid var(--line);
+    border-radius: 14px 14px 0 0; box-shadow: 0 -8px 24px rgba(0,0,0,0.45);
+    padding-bottom: max(16px, env(safe-area-inset-bottom));
+  }
+  .panel-head { position: sticky; top: -12px; background: var(--panel); padding: 8px 0; margin-top: -8px; z-index: 1; }
+  .panel-head .link { font-size: 18px; padding: 4px 10px; }
+  .field input[type="number"] { font-size: 16px; width: 84px; } /* 16px 以上 iOS 才不會自動放大畫面 */
+  .field { grid-template-columns: 1fr 84px; }
+  .foot { font-size: 10px; padding-left: 10px; }
+}
+
+/* ---- 手機橫放（矮螢幕）：上方擠成一列可左右滑，把高度留給 K 線 ------------- */
+@media (max-height: 500px) and (min-width: 761px) {
+  .bar {
+    flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: 10px;
+    padding-top: max(4px, env(safe-area-inset-top)); padding-bottom: 4px;
+  }
+  .bar::-webkit-scrollbar { display: none; }
+  .bar > * { flex: none; }
+  .sym { min-width: 0; }
+  .price { font-size: 17px; }
+  .layers { flex-wrap: nowrap; }
+  .layer { white-space: nowrap; padding: 2px 9px; }
+  .tfs button, .gear { padding: 3px 10px; }
+  .clock, .wide { display: none; }
+  .status { margin-left: 0; }
+  .legend { font-size: 11px; }
+  .foot { font-size: 9px; padding-top: 0; }
+  .panel { width: 360px; }
+}
