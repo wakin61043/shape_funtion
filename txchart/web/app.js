@@ -4,7 +4,8 @@
   const css = getComputedStyle(document.documentElement);
   const C = (n) => css.getPropertyValue(n).trim();
   const UP = C('--up'), DOWN = C('--down');
-  const VISIBLE_BARS = 160;
+  // 手機直式畫面窄，預設少顯示一些 K 棒，才看得清楚
+  const visibleBars = () => (document.getElementById('chart').clientWidth < 600 ? 70 : 160);
 
   let tf = 5;
   let prevClose = null; // 上一盤收盤，用來算漲跌
@@ -81,6 +82,7 @@
   async function load(keepView = false) {
     const range = keepView ? chart.timeScale().getVisibleLogicalRange() : null;
     const res = await fetch(`/api/bars?tf=${tf}`);
+    if (needLogin(res)) return;
     const { bars } = await res.json();
     barsByTime.clear();
     bars.forEach((b) => barsByTime.set(b.time, b));
@@ -89,7 +91,7 @@
     lastBar = bars[bars.length - 1] || null;
     document.getElementById('empty').hidden = bars.length > 0;
     if (range) chart.timeScale().setVisibleLogicalRange(range);
-    else if (bars.length) chart.timeScale().setVisibleLogicalRange({ from: bars.length - VISIBLE_BARS, to: bars.length + 6 });
+    else if (bars.length) chart.timeScale().setVisibleLogicalRange({ from: bars.length - visibleBars(), to: bars.length + 6 });
     showLegend(lastBar);
     showQuote(lastBar);
     window.txchart.onReload.forEach((fn) => fn(tf, bars));
@@ -158,35 +160,85 @@
   }, 1000);
 
   let connectedOnce = false;
+  let es = null;
   function connect() {
-    const es = new EventSource('/api/stream');
+    if (es) es.close();
+    es = new EventSource('/api/stream');
     es.addEventListener('open', () => { if (connectedOnce) load(true); connectedOnce = true; });
     es.addEventListener('bars', (e) => applyBars(JSON.parse(e.data)));
     es.addEventListener('reset', () => { load(); loadPrevClose(); });
     es.addEventListener('status', (e) => showStatus(JSON.parse(e.data)));
-    es.addEventListener('error', () => showStatus({ state: 'off' }));
+    es.addEventListener('error', () => {
+      showStatus({ state: 'off' });
+      // 網頁版：可能是登入過期（401），檢查一下，需要就回登入頁
+      fetch('/api/status').then(needLogin).catch(() => {});
+    });
   }
 
-  // 設定存在程式端的 settings.json，所有視窗共用、重開沿用
+  // 網頁版登入過期時回登入頁（桌面版不會發生）
+  function needLogin(res) {
+    if (res.status !== 401) return false;
+    location.href = '/login';
+    return true;
+  }
+
+  // 手機切到背景時連線會被系統切斷；回到前景就重新連線並補齊 K 棒
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    if (!es || es.readyState === EventSource.CLOSED) connect();
+    load(true);
+  });
+  // 雲端免費主機一段時間沒有請求會休眠；畫面開著時每 4 分鐘問一下狀態，讓它保持醒著
+  setInterval(() => {
+    if (document.visibilityState === 'visible') fetch('/api/status').then(needLogin).catch(() => {});
+  }, 4 * 60e3);
+
+  // 設定存在程式端的 settings.json，所有視窗共用、重開沿用。
+  // 另外在瀏覽器記一份：雲端主機重啟後設定檔會消失，用這份補回去。
+  const LOCAL_KEY = 'txchart-settings';
+  function remember(s) {
+    if (!s || !s.params) return;
+    try { localStorage.setItem(LOCAL_KEY, JSON.stringify({ tf: s.tf, enabled: s.enabled, params: s.params })); } catch (_) {}
+  }
   async function saveSettings(patch) {
     try {
       const res = await fetch('/api/settings', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch),
       });
-      return await res.json();
+      const s = await res.json();
+      remember(s);
+      return s;
     } catch (_) { return null; }
   }
+  async function loadSettings() {
+    const res = await fetch('/api/settings');
+    if (needLogin(res)) return null;
+    let s = await res.json();
+    if (s.fresh) {
+      let saved = null;
+      try { saved = JSON.parse(localStorage.getItem(LOCAL_KEY) || 'null'); } catch (_) {}
+      if (saved) s = (await saveSettings(saved)) || s;
+    } else {
+      remember(s);
+    }
+    return s;
+  }
+  let settingsReady;
+  const ready = new Promise((r) => { settingsReady = r; });
 
   // 給分析圖層使用
   window.txchart = {
     chart, candles, volume, LWC,
     get tf() { return tf; },
     bars: () => [...barsByTime.values()].sort((a, b) => a.time - b.time),
-    onBars: [], onReload: [], saveSettings,
+    onBars: [], onReload: [], saveSettings, remember, ready,
   };
 
   (async () => {
-    try { tf = (await (await fetch('/api/settings')).json()).tf || 5; } catch (_) {}
+    let s = null;
+    try { s = await loadSettings(); } catch (_) {}
+    settingsReady(s);
+    if (s) tf = s.tf || 5;
     tfBtns.forEach((b) => b.setAttribute('aria-selected', String(Number(b.dataset.tf) === tf)));
     await load();
     loadPrevClose();

@@ -50,6 +50,8 @@ class MarketDataService:
     # ---- 生命週期 ---------------------------------------------------------
     def start(self) -> None:
         self._load_contract()
+        if self._roll_thread is not None:  # 失敗重試時不要重複開執行緒
+            return
         self._roll_thread = threading.Thread(target=self._watch_roll, name="roll-watch", daemon=True)
         self._roll_thread.start()
 

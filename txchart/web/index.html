@@ -2,7 +2,15 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#151a21">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="台指期">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icons/icon-192.png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
 <title>台指期看盤</title>
 <link rel="stylesheet" href="style.css">
 </head>
@@ -20,7 +28,7 @@
     <button data-tf="60">60分</button>
   </nav>
   <div class="layers" id="layers" aria-label="分析圖層"></div>
-  <button id="gear" class="gear" type="button" aria-controls="panel" aria-expanded="false">⚙ 分析設定</button>
+  <button id="gear" class="gear" type="button" aria-controls="panel" aria-expanded="false">⚙<span class="wide"> 分析</span>設定</button>
   <div class="status"><span id="dot" class="dot"></span><span id="state">連線中</span><span id="clock" class="clock"></span></div>
 </header>
 <main id="chart-wrap">
@@ -38,5 +46,9 @@
 <script src="vendor/lightweight-charts.standalone.production.js"></script>
 <script src="app.js"></script>
 <script src="overlays.js"></script>
+<script>
+  // 網頁版：註冊 service worker，手機才能「加到主畫面」當 App 開
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('/sw.js');
+</script>
 </body>
 </html>
