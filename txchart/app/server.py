@@ -21,6 +21,8 @@ from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import parse_qs, urlparse
 
+from ..analysis import MODULES, run as run_analysis
+from ..analysis.shapes import Box, HLine, Marker, Polyline
 from ..models import Bar
 from ..store import CandleStore
 
@@ -29,6 +31,7 @@ log = logging.getLogger(__name__)
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 TAIPEI_OFFSET = 8 * 3600
 FLUSH_INTERVAL = 0.2
+ANALYSIS_BARS = 1500  # 分析只看最近這麼多根，避免 1 分 K 太多拖慢
 
 
 class DataSource(Protocol):
@@ -47,6 +50,33 @@ def bar_to_json(bar: Bar) -> dict[str, Any]:
         "close": bar.close,
         "volume": bar.volume,
     }
+
+
+def _ts(dt) -> int | None:
+    return None if dt is None else int(dt.timestamp()) + TAIPEI_OFFSET
+
+
+def shape_to_json(shape) -> dict[str, Any]:
+    if isinstance(shape, Box):
+        return {"kind": "box", "start": _ts(shape.start), "end": _ts(shape.end), "top": shape.top,
+                "bottom": shape.bottom, "style": shape.style, "label": shape.label, "faded": shape.faded}
+    if isinstance(shape, HLine):
+        return {"kind": "hline", "start": _ts(shape.start), "end": _ts(shape.end), "price": shape.price,
+                "style": shape.style, "label": shape.label, "dashed": shape.dashed}
+    if isinstance(shape, Polyline):
+        return {"kind": "polyline", "points": [[_ts(t), p] for t, p in shape.points], "style": shape.style,
+                "label": shape.label, "dashed": shape.dashed}
+    if isinstance(shape, Marker):
+        return {"kind": "marker", "time": _ts(shape.time), "price": shape.price, "above": shape.above,
+                "style": shape.style, "text": shape.text}
+    raise TypeError(type(shape))
+
+
+def compute_overlays(store: CandleStore, tf: int, enabled: list[str]) -> dict[str, list[dict]]:
+    """用已完成的 K 棒計算（最後一根仍在變動，不納入，避免圖形一直跳）。"""
+    bars = store.bars(tf)[:-1][-ANALYSIS_BARS:]
+    result = run_analysis(bars, enabled)
+    return {k: [shape_to_json(s) for s in v] for k, v in result.items()}
 
 
 class Broadcaster:
@@ -159,6 +189,17 @@ def make_handler(source: DataSource, broadcaster: Broadcaster):
                 except (ValueError, KeyError):
                     return self._json({"error": "tf 必須是 1、5、10 或 60"}, HTTPStatus.BAD_REQUEST)
                 return self._json({"tf": tf, "bars": [bar_to_json(b) for b in bars]})
+            if url.path == "/api/overlays":
+                q = parse_qs(url.query)
+                try:
+                    tf = int(q.get("tf", ["5"])[0])
+                    enabled = [k for k in q.get("on", [""])[0].split(",") if k]
+                    data = compute_overlays(source.store, tf, enabled)
+                except (ValueError, KeyError):
+                    return self._json({"error": "參數錯誤"}, HTTPStatus.BAD_REQUEST)
+                return self._json({"tf": tf, "overlays": data})
+            if url.path == "/api/modules":
+                return self._json([{"key": m.key, "name": m.name, "defaults": m.defaults} for m in MODULES.values()])
             if url.path == "/api/status":
                 return self._json(source.status())
             if url.path == "/api/stream":
