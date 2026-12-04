@@ -52,3 +52,50 @@ def test_http_endpoints():
             assert "台指期看盤" in r.read().decode()
     finally:
         server.stop()
+
+
+def test_overlays_follow_until():
+    """拖回過去時（until），圖層只用畫面右緣以前的 K 棒計算；拖到最新等同即時。"""
+    from txchart.app.server import OverlayCache, completed_bars, _ts
+    from txchart.settings import SettingsStore
+
+    src = Source()
+    series = src.store.bars(5)
+    assert [b.time for b in completed_bars(series)] == [b.time for b in series[:-1]]
+    cut = _ts(series[2].time)
+    assert [b.time for b in completed_bars(series, cut)] == [b.time for b in series[:3]]
+    assert completed_bars(series, cut + 299) == completed_bars(series, cut)  # 落在同一根 K 內
+
+    class Settings:
+        version = 0
+
+        def get(self):
+            return {"enabled": ["vwap"], "params": {}}
+
+    seen = []
+    cache = OverlayCache(src.store, Settings())
+    import txchart.app.server as srv
+    orig = srv.compute_overlays
+    srv.compute_overlays = lambda bars, *a: seen.append(len(bars)) or orig(bars, *a)
+    try:
+        live = cache.get(5)
+        assert cache.get(5, _ts(series[-1].time)) is live  # 拖到最新 → 共用即時快取
+        past = cache.get(5, cut)
+        assert cache.get(5, cut + 60) is past
+        vw = [s for s in past["vwap"] if s["kind"] == "polyline"]
+        assert vw and max(t for s in vw for t, _ in s["points"]) <= cut
+    finally:
+        srv.compute_overlays = orig
+    assert seen == [len(series) - 1, 3]
+
+
+def test_overlays_endpoint_accepts_until(tmp_path, monkeypatch):
+    monkeypatch.setenv("TXCHART_HOME", str(tmp_path))
+    server = ChartServer(Source(), port=0)
+    server.start()
+    try:
+        with urllib.request.urlopen(server.url + "api/overlays?tf=5&until=1796288400") as r:
+            data = json.load(r)
+        assert data["until"] == 1796288400 and isinstance(data["overlays"], dict)
+    finally:
+        server.stop()

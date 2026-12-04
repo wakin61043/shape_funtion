@@ -70,7 +70,12 @@
         const ts = chart.timeScale();
         const X = (t, w) => (t == null ? w : ts.timeToCoordinate(t));
         const Y = (p) => candles.priceToCoordinate(p);
-        const W = mediaSize.width;
+        // 「延伸到最新」的圖形：即時模式畫到畫布右緣；拖回過去時畫到分析截止那根 K 為止
+        let W = mediaSize.width;
+        if (anchor !== null) {
+          const xa = ts.timeToCoordinate(anchor);
+          if (xa !== null) W = Math.min(W, xa + ts.options().barSpacing / 2);
+        }
         ctx.save();
         ctx.font = '11px "Microsoft JhengHei", "PingFang TC", sans-serif';
         ctx.textBaseline = 'middle';
@@ -281,16 +286,51 @@
     refresh();
   }
 
+  // ---- 分析截止點：跟著畫面右緣走 -------------------------------------------
+  // 圖拖回過去時，圖層改用「畫面右緣那根 K 以前」的資料計算，就像當時即時看盤看到的樣子；
+  // 拖回最新（最後一根完成的 K 在畫面內）就恢復即時模式。
+  let anchor = null; // 畫面右緣 K 棒時間；null = 即時
+  const anchorEl = document.getElementById('anchor');
+  const fmt = (t) => {
+    const d = new Date(t * 1000), p = (n) => String(n).padStart(2, '0');
+    return `${d.getUTCFullYear()}/${p(d.getUTCMonth() + 1)}/${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
+  };
+  function viewAnchor() {
+    const r = chart.timeScale().getVisibleLogicalRange();
+    const bars = tx.bars();
+    if (!r || bars.length < 2) return null;
+    const idx = Math.floor(r.to);
+    if (idx >= bars.length - 2) return null; // 最後一根完成的 K 在畫面內 → 即時
+    return bars[Math.max(idx, 0)].time;
+  }
+  function showAnchor() {
+    anchorEl.hidden = anchor === null;
+    if (anchor !== null) anchorEl.textContent = `圖層分析至 ${fmt(anchor)}・按此回到最新`;
+  }
+  anchorEl.addEventListener('click', () => chart.timeScale().scrollToPosition(chart.timeScale().options().rightOffset, false));
+  let rangeTimer = null;
+  chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
+    clearTimeout(rangeTimer);
+    rangeTimer = setTimeout(() => {
+      const next = viewAnchor();
+      if (next === anchor) return;
+      anchor = next;
+      showAnchor();
+      refresh();
+    }, 250);
+  });
+
   // ---- 取圖形 ---------------------------------------------------------------
   let seq = 0;
   async function refresh() {
     const my = ++seq;
     const tf = tx.tf;
+    const until = anchor;
     let data = { overlays: {} };
     try {
-      data = await (await fetch(`/api/overlays?tf=${tf}`)).json();
+      data = await (await fetch(`/api/overlays?tf=${tf}` + (until !== null ? `&until=${until}` : ''))).json();
     } catch (_) { return; }
-    if (my !== seq || tf !== tx.tf) return; // 已有較新的請求
+    if (my !== seq || tf !== tx.tf || until !== anchor) return; // 已有較新的請求
     const all = Object.values(data.overlays || {}).flat();
     prim.set(all.filter((s) => s.kind !== 'marker'));
     markers.setMarkers(
@@ -309,12 +349,15 @@
   let lastTime = null;
   tx.onReload.push((tf, bars) => {
     lastTime = bars.length ? bars[bars.length - 1].time : null;
+    anchor = viewAnchor();
+    showAnchor();
     refresh();
   });
   tx.onBars.push((tf, list) => {
     // 只有新 K 棒出現（上一根完成）才重算
     const newest = list.reduce((m, b) => Math.max(m, b.time), lastTime ?? 0);
-    if (lastTime !== null && newest > lastTime) refresh();
+    // 拖回過去時分析截止點固定，新 K 不影響結果，不必重算
+    if (lastTime !== null && newest > lastTime && anchor === null) refresh();
     lastTime = newest;
   });
 
