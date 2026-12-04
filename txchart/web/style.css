@@ -1,0 +1,47 @@
+:root {
+  --bg: #0e1116;
+  --panel: #151a21;
+  --line: #232a33;
+  --text: #d6dde6;
+  --muted: #7d8794;
+  --up: #e5484d;    /* 台灣習慣：紅漲 */
+  --down: #2fa36b;  /* 綠跌 */
+  --accent: #4c8dff;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--bg); color: var(--text);
+  font: 14px/1.4 "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", system-ui, sans-serif;
+  display: flex; flex-direction: column;
+}
+.bar {
+  display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+  padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--line);
+}
+.sym { display: flex; align-items: baseline; gap: 10px; min-width: 260px; }
+#symbol { font-weight: 700; font-size: 16px; }
+.price { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.chg { font-variant-numeric: tabular-nums; }
+.up { color: var(--up); } .down { color: var(--down); }
+.tfs { display: flex; gap: 4px; }
+.tfs button {
+  background: transparent; color: var(--muted); border: 1px solid var(--line);
+  padding: 4px 12px; border-radius: 6px; cursor: pointer; font: inherit;
+}
+.tfs button:hover { color: var(--text); }
+.tfs button[aria-selected="true"] { color: #fff; background: var(--accent); border-color: var(--accent); }
+.status { margin-left: auto; display: flex; align-items: center; gap: 8px; color: var(--muted); }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: #c9a227; }
+.dot.live { background: var(--down); } .dot.off { background: var(--up); } .dot.demo { background: var(--accent); }
+.clock { font-variant-numeric: tabular-nums; }
+main { position: relative; flex: 1; min-height: 0; }
+#chart { position: absolute; inset: 0; }
+.legend {
+  position: absolute; top: 8px; left: 12px; z-index: 3; pointer-events: none;
+  font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px;
+}
+.legend b { color: var(--text); font-weight: 600; margin-right: 10px; }
+.empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); }
+.foot { padding: 2px 16px; font-size: 11px; color: var(--muted); background: var(--panel); border-top: 1px solid var(--line); }
+.foot a { color: var(--muted); }

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>台指期看盤</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="bar">
+  <div class="sym">
+    <span id="symbol">—</span>
+    <span id="last" class="price">—</span>
+    <span id="chg" class="chg"></span>
+  </div>
+  <nav class="tfs" id="tfs" role="tablist" aria-label="K 線週期">
+    <button data-tf="1">1分</button>
+    <button data-tf="5">5分</button>
+    <button data-tf="10">10分</button>
+    <button data-tf="60">60分</button>
+  </nav>
+  <div class="status"><span id="dot" class="dot"></span><span id="state">連線中</span><span id="clock" class="clock"></span></div>
+</header>
+<main id="chart-wrap">
+  <div id="chart"></div>
+  <div id="legend" class="legend"></div>
+  <div id="empty" class="empty" hidden>尚無資料</div>
+</main>
+<footer class="foot">圖表元件：<a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts™</a></footer>
+<script src="vendor/lightweight-charts.standalone.production.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

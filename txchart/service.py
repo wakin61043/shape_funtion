@@ -1,0 +1,133 @@
+"""資料服務：組合近月判斷、歷史回補、即時成交與 K 線倉庫，並處理換月。
+
+看盤程式（步驟二）只需要：
+    svc = MarketDataService(api_key)
+    svc.store.subscribe(lambda tf, bar, is_new: ...)
+    svc.start()
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+from datetime import datetime
+
+from .contracts import SETTLEMENT_CUTOFF, Contract, pick_front_month
+from .fugle_api import FugleGateway
+from .history import fetch_today, load_minutes
+from .live import LiveFeed, Trade
+from .sessions import TAIPEI, TIMEFRAMES, Session, bucket_start, current_session
+from .store import CandleStore
+
+log = logging.getLogger(__name__)
+
+
+def session_label() -> str:
+    sess = current_session()
+    return sess.value if sess else "closed"
+
+
+def resolve_front_month(gw: FugleGateway, now: datetime | None = None) -> Contract:
+    tickers = gw.tickers("TXF", Session.DAY)
+    if not tickers:
+        tickers = gw.tickers("TXF", Session.NIGHT)
+    return pick_front_month(tickers, now)
+
+
+class MarketDataService:
+    def __init__(self, api_key: str, history_days: int = 20, gateway: FugleGateway | None = None):
+        self.api_key = api_key
+        self.history_days = history_days
+        self.gw = gateway or FugleGateway(api_key)
+        self.store = CandleStore(TIMEFRAMES)
+        self.contract: Contract | None = None
+        self._feed: LiveFeed | None = None
+        self._lock = threading.Lock()
+        self._buffer: list[Trade] | None = None
+        self._stop = threading.Event()
+        self._roll_thread: threading.Thread | None = None
+
+    # ---- 生命週期 ---------------------------------------------------------
+    def start(self) -> None:
+        self._load_contract()
+        self._roll_thread = threading.Thread(target=self._watch_roll, name="roll-watch", daemon=True)
+        self._roll_thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._feed:
+            self._feed.stop()
+
+    def status(self) -> dict:
+        connected = bool(self._feed and self._feed.connected)
+        return {
+            "symbol": self.contract.symbol if self.contract else None,
+            "state": "live" if connected else "connecting",
+            "session": session_label(),
+        }
+
+    # ---- 內部 -------------------------------------------------------------
+    def _load_contract(self) -> None:
+        contract = resolve_front_month(self.gw)
+        log.info("近月合約：%s（到期 %s）", contract.symbol, contract.end_date)
+        if self._feed:
+            self._feed.stop()
+        self.contract = contract
+        with self._lock:
+            self._buffer = []  # 回補完成前先暫存即時成交
+        self._feed = LiveFeed(self.api_key, contract.symbol, self._on_trade, self._on_connected)
+        self._feed.start()
+        minutes = load_minutes(self.gw, contract, self.history_days)
+        self._finish_backfill(minutes, replace_all=True)
+
+    def _on_connected(self) -> None:
+        """重新連線時回補今天的 1 分 K（首次連線由 _load_contract 處理）。"""
+        if self.contract is None or self.store.last(1) is None:
+            return
+        with self._lock:
+            if self._buffer is not None:
+                return
+            self._buffer = []
+        try:
+            minutes = fetch_today(self.gw, self.contract)
+        except Exception:  # noqa: BLE001
+            log.exception("重連回補失敗")
+            minutes = []
+        self._finish_backfill(minutes, replace_all=False)
+
+    def _finish_backfill(self, minutes, replace_all: bool) -> None:
+        now_minute = bucket_start(datetime.now(TAIPEI), 1)
+        # 進行中的這一分鐘交給即時成交重建，避免與暫存成交重複計量
+        completed = [b for b in minutes if now_minute is None or b.time < now_minute]
+        if replace_all:
+            self.store.load_minutes(completed)
+        else:
+            for b in completed:
+                self.store.upsert_minute(b)
+        with self._lock:
+            pending, self._buffer = self._buffer or [], None
+        for t in pending:
+            self.store.apply_trade(t.time, t.price, t.size)
+        log.info("回補完成：%d 根 1 分 K，補入暫存成交 %d 筆", len(completed), len(pending))
+
+    def _on_trade(self, trade: Trade) -> None:
+        with self._lock:
+            if self._buffer is not None:
+                self._buffer.append(trade)
+                return
+        self.store.apply_trade(trade.time, trade.price, trade.size)
+
+    def _watch_roll(self) -> None:
+        while not self._stop.wait(30):
+            c = self.contract
+            if c is None:
+                continue
+            now = datetime.now(TAIPEI)
+            if now.date() > c.end_date or (
+                now.date() == c.end_date and now.timetz().replace(tzinfo=None) >= SETTLEMENT_CUTOFF
+            ):
+                log.info("%s 已結算，切換到下一個近月合約", c.symbol)
+                try:
+                    self._load_contract()
+                except Exception:  # noqa: BLE001
+                    log.exception("換月失敗，稍後重試")
