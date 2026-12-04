@@ -45,3 +45,10 @@ main { position: relative; flex: 1; min-height: 0; }
 .empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); }
 .foot { padding: 2px 16px; font-size: 11px; color: var(--muted); background: var(--panel); border-top: 1px solid var(--line); }
 .foot a { color: var(--muted); }
+.layers { display: flex; gap: 6px; flex-wrap: wrap; }
+.layer {
+  display: inline-flex; align-items: center; gap: 4px; cursor: pointer; user-select: none;
+  padding: 3px 10px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted);
+}
+.layer:has(input:checked) { color: var(--text); border-color: #3a4552; background: #1c232c; }
+.layer input { accent-color: var(--accent); margin: 0; }
