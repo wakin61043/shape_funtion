@@ -22,7 +22,7 @@ from typing import Any, Protocol
 from urllib.parse import parse_qs, urlparse
 
 from ..analysis import MODULES, run as run_analysis
-from ..analysis.shapes import Box, HLine, Marker, Polyline
+from ..analysis.shapes import Box, HLine, Marker, Polyline, Text
 from ..models import Bar
 from ..settings import SettingsStore
 from ..store import CandleStore
@@ -70,6 +70,9 @@ def shape_to_json(shape) -> dict[str, Any]:
     if isinstance(shape, Marker):
         return {"kind": "marker", "time": _ts(shape.time), "price": shape.price, "above": shape.above,
                 "style": shape.style, "text": shape.text}
+    if isinstance(shape, Text):
+        return {"kind": "text", "time": _ts(shape.time), "price": shape.price, "text": shape.text,
+                "style": shape.style, "above": shape.above}
     raise TypeError(type(shape))
 
 

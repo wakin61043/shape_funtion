@@ -52,4 +52,16 @@ class Marker:
     kind: str = field(default="marker", init=False)
 
 
-Shape = Box | HLine | Polyline | Marker
+@dataclass(slots=True)
+class Text:
+    """純文字標籤（例如 HH/HL），above=True 畫在價格上方。"""
+
+    time: datetime
+    price: float
+    text: str
+    style: str
+    above: bool = True
+    kind: str = field(default="text", init=False)
+
+
+Shape = Box | HLine | Polyline | Marker | Text

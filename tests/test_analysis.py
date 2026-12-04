@@ -66,8 +66,8 @@ def test_order_block_broken_when_close_below():
     assert ob.broken_index is not None
     assert bars[ob.broken_index].close < ob.bottom
     # 預設不顯示已失效的
-    assert all(s.style != "ob-bull" for s in order_blocks.shapes(bars, swing=3))
-    assert any(s.style == "ob-bull" and s.faded for s in order_blocks.shapes(bars, swing=3, show_broken=True))
+    assert all(s.style != "ob-bull" for s in order_blocks.shapes(bars, swing=3, displacement_atr=0))
+    assert any(s.style == "ob-bull" and s.faded for s in order_blocks.shapes(bars, swing=3, show_broken=True, displacement_atr=0))
 
 
 def test_fibonacci_up_leg_levels():

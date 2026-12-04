@@ -10,7 +10,7 @@ from dataclasses import asdict, dataclass
 from typing import Any
 
 from ..models import Bar
-from . import fibonacci, order_blocks, patterns, sr_zones
+from . import fibonacci, fvg, liquidity, order_blocks, patterns, premium_discount, sr_zones, structure, vwap
 from .shapes import Shape
 
 
@@ -70,6 +70,40 @@ MODULES: dict[str, Module] = {
             Param("swing", "轉折判定 K 數", "int", 5, 2, 20, 1, SWING_HELP),
             Param("max_each", "多空各顯示幾個", "int", 4, 1, 10, 1, "只顯示最近的幾個"),
             Param("show_broken", "顯示已失效的", "bool", False, help="已被收盤穿越的訂單塊以虛線淡色顯示"),
+            Param("displacement_atr", "位移 K 門檻（ATR 倍數）", "float", 1.0, 0.0, 3.0, 0.1,
+                  "突破段至少要有一根實體這麼大的同向 K 才算訂單塊；0 = 不過濾"),
+            Param("show_breaker", "顯示破壞塊", "bool", True, help="被收盤穿越的訂單塊角色互換：多方 OB 變壓力、空方 OB 變支撐"),
+        )),
+        Module("ms", "市場結構", structure.shapes, (
+            Param("swing", "轉折判定 K 數", "int", 5, 2, 20, 1, SWING_HELP),
+            Param("max_events", "顯示幾次突破", "int", 6, 1, 20, 1, "BOS＝順勢突破，CHoCH＝逆勢突破（趨勢轉變）"),
+            Param("close_break", "以收盤價判定突破", "bool", True, help="關閉則影線超過就算突破"),
+            Param("show_swings", "標示 HH/HL/LH/LL", "bool", True),
+        )),
+        Module("fvg", "FVG 缺口", fvg.shapes, (
+            Param("min_size_atr", "最小缺口（ATR 倍數）", "float", 0.3, 0.0, 3.0, 0.1, "小於這個大小的缺口不顯示"),
+            Param("max_each", "多空各顯示幾個", "int", 3, 1, 10, 1, "只顯示最近、尚未回補的（IFVG 也套用）"),
+            Param("show_ce", "顯示 50% 中線（CE）", "bool", True),
+            Param("show_ifvg", "顯示反轉缺口（IFVG）", "bool", True, help="收盤穿過整個缺口後角色互換"),
+            Param("merge", "合併連續缺口", "bool", True),
+        )),
+        Module("liq", "流動性", liquidity.shapes, (
+            Param("swing", "轉折判定 K 數", "int", 3, 2, 20, 1, SWING_HELP),
+            Param("tolerance_atr", "等高等低容許差（ATR 倍數）", "float", 0.25, 0.05, 2.0, 0.05),
+            Param("max_levels", "多空各顯示幾條", "int", 4, 1, 10, 1),
+            Param("show_sweeps", "標示掃蕩（假突破）", "bool", True, help="影線穿過轉折點但收盤收回"),
+            Param("show_session", "顯示前一盤高低", "bool", True, help="日盤、夜盤各算一盤"),
+        )),
+        Module("pd", "溢價折價", premium_discount.shapes, (
+            Param("swing", "轉折判定 K 數", "int", 5, 2, 20, 1, SWING_HELP),
+            Param("show_pd", "顯示溢價／折價區", "bool", True, help="最近一段波段的上半部為溢價、下半部為折價"),
+            Param("show_ote", "顯示 OTE（0.618～0.786）", "bool", True),
+        )),
+        Module("vwap", "VWAP", vwap.shapes, (
+            Param("max_sessions", "顯示幾盤", "int", 2, 1, 10, 1, "日盤、夜盤各自從開盤重新累計"),
+            Param("band1", "內通道（σ 倍數）", "float", 1.0, 0.0, 4.0, 0.5, "0 = 不顯示"),
+            Param("band2", "外通道（σ 倍數）", "float", 2.0, 0.0, 4.0, 0.5, "0 = 不顯示"),
+            Param("or_minutes", "開盤區間（分鐘）", "int", 30, 0, 120, 5, "0 = 不顯示"),
         )),
         Module("fib", "斐波那契", fibonacci.shapes, (
             Param("lookback", "波段範圍（K 數）", "int", 120, 20, 1000, 10, "在最近幾根 K 內找最高與最低點"),
