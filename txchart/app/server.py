@@ -30,7 +30,7 @@ from ..analysis.shapes import Box, HLine, Marker, Polyline, Text
 from ..models import Bar
 from ..settings import SettingsStore
 from ..store import CandleStore
-from .auth import PUBLIC_PATHS, Auth, login_page
+from .auth import PUBLIC_PATHS, Auth, is_direct_local, login_page
 
 log = logging.getLogger(__name__)
 
@@ -264,7 +264,9 @@ def make_handler(
 
         def _gate(self, path: str) -> bool:
             """未登入時擋下：API 回 401，頁面導向登入頁。回傳 True 表示已處理（被擋）。"""
-            if path in PUBLIC_PATHS or auth.check_cookie(self.headers.get("Cookie")):
+            if path in PUBLIC_PATHS or not auth.enabled or is_direct_local(self.client_address[0], self.headers):
+                return False
+            if auth.check_cookie(self.headers.get("Cookie")):
                 return False
             if path.startswith("/api/"):
                 self._json({"error": "請先登入"}, HTTPStatus.UNAUTHORIZED)

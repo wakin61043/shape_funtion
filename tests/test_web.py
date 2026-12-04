@@ -21,8 +21,11 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 opener = urllib.request.build_opener(NoRedirect)
 
 
+REMOTE = {"X-Forwarded-For": "203.0.113.5"}  # 模擬經由通道／代理轉送進來的手機連線
+
+
 def call(url, data=None, cookie=None, headers=None):
-    req = urllib.request.Request(url, data=data, headers=headers or {})
+    req = urllib.request.Request(url, data=data, headers={**REMOTE, **(headers or {})})
     if cookie:
         req.add_header("Cookie", cookie)
     try:
@@ -73,6 +76,17 @@ def test_login_sets_cookie_and_grants_access(server):
     assert call(server.url + "api/bars?tf=5", cookie="txchart_auth=forged")[0] == 401
 
 
+def test_direct_local_window_needs_no_login(server):
+    req = urllib.request.Request(server.url + "api/bars?tf=5")  # 本機直接連線，沒有轉送標頭
+    with urllib.request.urlopen(req) as r:
+        assert r.status == 200
+    # 經由 Cloudflare Tunnel 轉送（同樣來自 127.0.0.1，但帶 Cf-Connecting-Ip）仍要登入
+    req = urllib.request.Request(server.url + "api/bars?tf=5", headers={"Cf-Connecting-Ip": "198.51.100.7"})
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(req)
+    assert e.value.code == 401
+
+
 def test_secure_cookie_behind_https_proxy(server):
     body = urllib.parse.urlencode({"password": "correct-horse"}).encode()
     _, headers, _ = call(server.url + "login", body, headers={"X-Forwarded-Proto": "https"})
@@ -97,11 +111,26 @@ def test_settings_fresh_flag(tmp_path):
     assert not SettingsStore(tmp_path / "s.json").fresh
 
 
-def test_serve_refuses_public_without_password(monkeypatch, capsys):
+def test_serve_refuses_without_password(monkeypatch, capsys):
     from txchart.cli import main
 
     monkeypatch.delenv("TXCHART_PASSWORD", raising=False)
     assert main(["serve", "--demo", "--port", "0"]) == 2
+    # 只綁本機也一樣：通道會把它公開出去
+    assert main(["serve", "--demo", "--port", "0", "--host", "127.0.0.1"]) == 2
     monkeypatch.setenv("TXCHART_PASSWORD", "short")
     assert main(["serve", "--demo", "--port", "0"]) == 2
     assert "TXCHART_PASSWORD" in capsys.readouterr().err
+
+
+def test_save_env_keeps_other_values(tmp_path, monkeypatch):
+    from txchart.config import save_env
+
+    monkeypatch.setenv("TXCHART_HOME", str(tmp_path))
+    monkeypatch.setenv("FUGLE_API_KEY", "")  # save_env 會寫進環境變數，讓 monkeypatch 測完還原
+    monkeypatch.setenv("TXCHART_PASSWORD", "")
+    save_env("FUGLE_API_KEY", "k1")
+    save_env("TXCHART_PASSWORD", "p1-long-enough")
+    save_env("FUGLE_API_KEY", "k2")
+    text = (tmp_path / ".env").read_text(encoding="utf-8")
+    assert text.splitlines() == ["TXCHART_PASSWORD=p1-long-enough", "FUGLE_API_KEY=k2"]

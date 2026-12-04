@@ -17,7 +17,7 @@ import time
 from datetime import datetime
 
 from .aggregate import resample
-from .config import ConfigError, ask_api_key, get_api_key, is_frozen
+from .config import ConfigError, ask_api_key, ask_password, get_api_key, is_frozen
 from .fugle_api import FugleGateway
 from .history import fetch_history
 from .models import Bar
@@ -95,11 +95,28 @@ def cmd_watch(gw: FugleGateway, args) -> int:
     return 0
 
 
+def _already_serving(port: int) -> bool:
+    import urllib.request
+
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=1) as r:
+            return r.status == 200
+    except OSError:
+        return False
+
+
 def cmd_app(args) -> int:
     from pathlib import Path
 
     from .app.launch import open_window
     from .app.server import ChartServer
+
+    # 網頁版已經在背景常駐（例如開機自動啟動）：直接開視窗連過去，不再開第二條富果連線
+    if not args.no_window and not args.demo and _already_serving(args.port):
+        url = f"http://127.0.0.1:{args.port}/"
+        print(f"看盤程式已在背景執行，直接開啟視窗：{url}")
+        open_window(url, Path.home() / ".txchart" / "browser-profile")
+        return 0
 
     if args.demo:
         from .demo import DemoService
@@ -178,13 +195,17 @@ def cmd_serve(args) -> int:
         try:
             key = get_api_key()  # 也會載入 .env，順便讀到裡面的 TXCHART_PASSWORD
         except ConfigError as exc:
-            print(exc, file=sys.stderr)
-            return 2
+            key = ask_api_key() if is_frozen() else None
+            if key is None:
+                print(exc, file=sys.stderr)
+                return 2
     password = os.environ.get("TXCHART_PASSWORD", "").strip()
-    local_only = args.host in ("127.0.0.1", "localhost", "::1")
-    if not local_only and len(password) < MIN_PASSWORD:
+    if len(password) < MIN_PASSWORD and is_frozen():
+        password = ask_password(MIN_PASSWORD) or ""
+    # 網頁版是給手機（經由網路、通道）連的，一律要密碼；這台電腦自己開的視窗不用登入
+    if len(password) < MIN_PASSWORD:
         print(
-            f"網頁版對外開放時需要至少 {MIN_PASSWORD} 個字的密碼：請設定環境變數 TXCHART_PASSWORD"
+            f"網頁版需要至少 {MIN_PASSWORD} 個字的密碼：請設定環境變數 TXCHART_PASSWORD"
             "（或寫在 .env），避免別人看到你的畫面、用掉你的富果額度。",
             file=sys.stderr,
         )
@@ -215,10 +236,17 @@ def cmd_serve(args) -> int:
 
     threading.Thread(target=load, name="load", daemon=True).start()
     port = server.httpd.server_address[1]
-    print(f"網頁版已啟動，埠號 {port}（Ctrl+C 結束）", flush=True)
-    if not local_only:
+    print(f"網頁版已啟動，埠號 {port}（這個視窗保持開著；Ctrl+C 結束）", flush=True)
+    print(f"這台電腦：http://127.0.0.1:{port}/（不用登入）", flush=True)
+    if args.host not in ("127.0.0.1", "localhost", "::1"):
         for ip in _lan_addresses():
-            print(f"同一個 Wi-Fi 的手機可開：http://{ip}:{port}/", flush=True)
+            print(f"同一個 Wi-Fi 的手機：http://{ip}:{port}/", flush=True)
+    if args.window:
+        from pathlib import Path
+
+        from .app.launch import open_window
+
+        open_window(f"http://127.0.0.1:{port}/", Path.home() / ".txchart" / "browser-profile")
     try:
         while True:
             time.sleep(1)
@@ -226,6 +254,35 @@ def cmd_serve(args) -> int:
         pass
     server.stop()
     source.stop()
+    return 0
+
+
+def startup_script() -> "Path":
+    from pathlib import Path
+
+    appdata = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
+    return Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / "TXChart-web.bat"
+
+
+def cmd_startup(args) -> int:
+    """在 Windows「啟動」資料夾放一個批次檔：開機登入後自動以最小化視窗執行網頁版。"""
+    path = startup_script()
+    if args.remove:
+        if path.exists():
+            path.unlink()
+        print("已取消開機自動啟動")
+        return 0
+    if sys.platform != "win32":
+        print("開機自動啟動目前只支援 Windows", file=sys.stderr)
+        return 2
+    exe = sys.executable if is_frozen() else f'"{sys.executable}" -m txchart'
+    target = f'"{exe}"' if is_frozen() else exe
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        f'@echo off\r\ncd /d "{os.getcwd()}"\r\nstart "TXChart" /min {target} serve\r\n', encoding="utf-8"
+    )
+    print(f"已設定開機自動啟動：{path}")
+    print("取消：同一個指令加上 --remove")
     return 0
 
 
@@ -250,6 +307,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--days", type=int, default=10, help="回補幾天的歷史 K")
     p.add_argument("--host", default="0.0.0.0", help="預設 0.0.0.0（對外開放）；127.0.0.1 只限本機")
     p.add_argument("--port", type=int, default=int(os.environ.get("PORT") or 8765), help="預設讀環境變數 PORT，否則 8765")
+    p.add_argument("--window", action="store_true", help="同時在這台電腦開看盤視窗（關掉視窗伺服器照常運作）")
+    p = sub.add_parser("startup", help="Windows：設定開機自動啟動網頁版（--remove 取消）")
+    p.add_argument("--remove", action="store_true")
     argv = sys.argv[1:] if argv is None else argv
     if not argv:
         argv = ["app"]  # 雙擊 exe（沒有參數）時直接開看盤視窗
@@ -263,6 +323,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_app(args)
     if args.cmd == "serve":
         return cmd_serve(args)
+    if args.cmd == "startup":
+        return cmd_startup(args)
     try:
         gw = FugleGateway(get_api_key())
     except ConfigError as exc:

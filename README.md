@@ -26,37 +26,73 @@
 
 ## 手機看盤（網頁版）
 
-同一支程式放到雲端主機上跑，手機用瀏覽器打開、輸入密碼就能看，電腦不用開著。
-版面會依手機直放／橫放自動調整，也可以「加到主畫面」當成 App 開。
+看盤程式會變成一個網頁，手機用瀏覽器打開、輸入密碼就能看，版面會依手機直放／橫放自動調整，
+也可以「加到主畫面」當成 App 開。有兩種放法：
 
-**金鑰安全**：富果金鑰只存在雲端主機的環境變數裡（不在 GitHub、不在網頁裡），手機只拿得到 K 棒和圖層；
-網址對外公開，所以一定要設登入密碼（至少 8 個字），沒設密碼程式會拒絕啟動。登入一次後手機記住一年，
-猜錯密碼每次都會延遲回應。
+| | 放在自己電腦（電腦常開的人推薦） | 放在雲端 Render |
+|---|---|---|
+| 電腦要開著 | 要 | 不用 |
+| 打開速度 | 立刻 | 15 分鐘沒人看會休眠，喚醒約 1 分鐘 |
+| 手機怎麼連 | Cloudflare Tunnel（需要網域）或 Tailscale | 直接開網址 |
 
-### 一次性設定（約 10 分鐘，免費、不用信用卡）
+**金鑰安全**：富果金鑰只存在跑程式的那台機器（你的電腦或 Render 的設定），不在 GitHub、也不會送到網頁上，
+手機只拿得到 K 棒和圖層。網頁版一定要設登入密碼（至少 8 個字），沒設就不會啟動；登入一次後手機記住一年，
+猜錯密碼每次都會延遲回應。這台電腦自己開的看盤視窗不用登入。
+
+### 方式一：放在自己電腦
+
+**1. 讓看盤程式常駐**（在 `TXChart.exe` 所在資料夾開「命令提示字元」）
+
+```
+TXChart.exe serve
+```
+
+第一次會請你設定手機登入密碼（存在 `%USERPROFILE%\.txchart\.env`）。這個黑色視窗要保持開著；
+電腦上想看盤，照樣雙擊 `TXChart.exe`，它會直接連到常駐的程式，不會多開一條富果連線。
+
+想要開機自動啟動：
+
+```
+TXChart.exe startup            :: 取消：TXChart.exe startup --remove
+```
+
+Windows 防火牆若跳出詢問，用 Cloudflare Tunnel 的話可以按取消（通道走本機，不需要開放）。
+
+**2a. 手機連線：Cloudflare Tunnel（網域放在 Cloudflare 上）**
+
+1. 電腦安裝 cloudflared：命令提示字元執行 `winget install --id Cloudflare.cloudflared`
+2. Cloudflare 後台 **Networking → Tunnels → Create Tunnel**，取名（例如 txchart），環境選 Windows。
+3. 畫面會給一行 `cloudflared.exe service install <一長串 token>`，用「以系統管理員身分執行」的命令提示字元貼上執行；
+   之後 cloudflared 會以 Windows 服務常駐、開機自動啟動。Tunnel 狀態變成 Healthy 後按 Continue。
+4. 在這個 Tunnel 的 **Routes → Add route → Published application**：
+   - Hostname：子網域自取（例如 `tx`），網域選你的網域
+   - Service URL：`http://localhost:8765`
+5. 手機打開 `https://tx.你的網域`，輸入密碼。
+
+（不用網域的 trycloudflare 快速通道不能用：網址每次都變，而且不支援即時推送，K 棒不會跳。）
+
+**2b. 手機連線：Tailscale（沒有網域時）**
+
+1. 電腦和手機都安裝 [Tailscale](https://tailscale.com/download)，用同一個帳號登入（個人免費）。
+2. 電腦命令提示字元執行 `tailscale serve --bg 8765`，它會印出一個 `https://電腦名稱.xxxx.ts.net` 網址。
+3. 手機開著 Tailscale，打開那個網址、輸入密碼。只有你登入 Tailscale 的裝置連得到。
+
+### 方式二：放在雲端 Render（免費、不用信用卡）
 
 1. 按這個按鈕：[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/wakin61043/shape_funtion)
 2. 用 GitHub 帳號註冊／登入 Render。
-3. 畫面會要你填兩個值：
-   - `FUGLE_API_KEY`：富果 API 金鑰
-   - `TXCHART_PASSWORD`：自己想一組手機登入用的密碼（至少 8 個字）
-4. 按 **Deploy Blueprint**，等 3～5 分鐘建置完成，Render 會給一個網址，例如 `https://txchart-xxxx.onrender.com`。
+3. 填兩個值：`FUGLE_API_KEY`（富果 API 金鑰）、`TXCHART_PASSWORD`（手機登入密碼，至少 8 個字）。
+4. 按 **Deploy Blueprint**，等 3～5 分鐘，Render 會給一個網址，例如 `https://txchart-xxxx.onrender.com`。
 
-### 在手機上打開
+免費方案 15 分鐘沒人看會休眠，下次打開約 1 分鐘喚醒並自動回補 K 棒；畫面開著時不會休眠。
+主機重啟後設定檔會清空，但手機會記住你的週期、圖層與參數，打開時自動補回。main 分支更新時會自動重新部署。
 
-1. 手機瀏覽器開上面的網址，輸入密碼。
-2. 加到主畫面（之後點圖示就像 App 一樣全螢幕開啟）：
-   - **iPhone**：Safari 下方「分享」→「加入主畫面」
-   - **Android**：Chrome 右上「⋮」→「加到主畫面」或「安裝應用程式」
+### 加到手機主畫面
 
-### 要知道的事
+- **iPhone**：Safari 下方「分享」→「加入主畫面」
+- **Android**：Chrome 右上「⋮」→「加到主畫面」或「安裝應用程式」
 
-- 免費方案 15 分鐘沒人看會休眠；下次打開約 1 分鐘喚醒，接著自動回補歷史 K 棒。畫面開著時不會休眠。
-- 免費主機重啟後設定檔會清空，但手機會記住你的週期、圖層與參數，打開時自動補回。
-- main 分支每次更新，Render 會自動重新部署。
-- 電腦的 exe 和雲端同時開，是同一把金鑰的兩條即時連線；若富果限制連線數造成其中一邊一直斷線，關掉其中一邊即可。
-- 不想用雲端：在電腦上設定 `TXCHART_PASSWORD`（寫在 `.env`）後執行 `python -m txchart serve`，
-  同一個 Wi-Fi 的手機開它印出的網址即可（這時電腦要開著，Windows 第一次會問防火牆，選允許私人網路）。
+電腦和雲端同時開，是同一把金鑰的兩條即時連線；若富果限制連線數造成其中一邊一直斷線，關掉其中一邊即可。
 
 ## 從原始碼安裝
 
@@ -78,6 +114,8 @@ python -m txchart contract          # 顯示目前近月合約
 python -m txchart verify --days 5   # 合成的 5/10/60 分 K 與富果官方 K 逐根比對
 python -m txchart watch --tf 5      # 盤中即時列印 5 分 K 更新
 python -m txchart serve             # 網頁版伺服器（手機／雲端用，需設定 TXCHART_PASSWORD）
+python -m txchart serve --window    # 同上，並在這台電腦開看盤視窗
+python -m txchart startup           # Windows：開機自動啟動網頁版
 python -m txchart serve --demo      # 網頁版用隨機資料預覽
 ```
 

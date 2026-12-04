@@ -3,6 +3,8 @@
 - 密碼來自環境變數 TXCHART_PASSWORD，只存在主機上；富果金鑰也只在主機上，瀏覽器永遠拿不到。
 - 登入成功後發一個 HttpOnly cookie（由密碼推導的 HMAC，不含密碼本身），一年內免再輸入；
   換密碼後舊 cookie 自動失效。
+- 這台電腦自己開的看盤視窗（直接連 127.0.0.1、沒有經過任何轉送）不需登入；
+  經過 Cloudflare Tunnel、Tailscale 等轉送進來的連線會帶轉送標頭，一律要登入。
 - 密碼錯誤一律延遲回應，且同時只處理一個錯誤嘗試，讓暴力猜密碼變得很慢。
 """
 
@@ -28,6 +30,16 @@ PUBLIC_PATHS = {
     "/icons/icon-512.png",
     "/icons/apple-touch-icon.png",
 }
+
+
+LOOPBACK = {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
+PROXY_HEADERS = ("Cf-Connecting-Ip", "X-Forwarded-For", "X-Forwarded-Proto", "X-Real-Ip", "Forwarded",
+                 "Tailscale-User-Login")
+
+
+def is_direct_local(client_ip: str, headers) -> bool:
+    """本機直接連線（不是經由通道或反向代理轉送）。"""
+    return client_ip in LOOPBACK and not any(headers.get(h) for h in PROXY_HEADERS)
 
 
 class Auth:
