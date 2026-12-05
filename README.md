@@ -13,6 +13,10 @@
 | 網頁版 | 手機版面、加到主畫面、密碼登入、雲端一鍵部署 | ✅ 完成 |
 | 五 | SMC/ICT 圖層：市場結構、FVG、流動性、溢價折價／OTE、VWAP；訂單塊加位移過濾與破壞塊（見 [docs/SMC_SOURCES.md](docs/SMC_SOURCES.md)） | ✅ 完成 |
 
+## TradingView 版
+
+同樣的分析圖層也有 TradingView Pine Script 版（指標＋可回測的策略），貼進 Pine 編輯器就能用，見 [tradingview/README.md](tradingview/README.md)。
+
 ## 最簡單：下載 exe（Windows）
 
 到 [Releases 的 latest](https://github.com/wakin61043/shape_funtion/releases/tag/latest) 下載 `TXChart.exe`，
