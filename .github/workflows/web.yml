@@ -1,0 +1,27 @@
+name: Web version (Docker)
+
+# 確認雲端用的映像檔建得起來，而且網頁版能啟動、會要求登入
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t txchart-web .
+      - name: Refuses to start without a password
+        run: |
+          if docker run --rm -e FUGLE_API_KEY=x txchart-web; then echo "should refuse"; exit 1; fi
+      - name: Smoke test (demo data)
+        run: |
+          docker run -d --name tx -p 8790:8790 -e PORT=8790 -e TXCHART_PASSWORD=ci-password-123 \
+            txchart-web python -m txchart serve --demo --host 0.0.0.0 --port 8790
+          for i in $(seq 1 20); do curl -fs localhost:8790/healthz && break; sleep 1; done
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8790/api/bars)" = 401
+          curl -fs -c jar -d password=ci-password-123 localhost:8790/login -o /dev/null -w '%{http_code}\n'
+          curl -fs -b jar 'localhost:8790/api/bars?tf=5' | grep -q '"bars"'
+          docker logs tx

@@ -1,0 +1,10 @@
+// This Pine Script® code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+// TXChart 策略回測版 — 由 github.com/wakin61043/shape_funtion 的分析圖層移植
+// 注意：本專案先前研究（docs/SMC_SOURCES.md）發現這些訊號單獨使用、扣掉成本後沒有優勢，回測結果請保守看待。
+//@version=6
+strategy("TXChart 策略回測（SMC 圖層）", shorttitle = "TXChart 策略", overlay = true,
+     max_boxes_count = 500, max_lines_count = 500, max_labels_count = 500, max_polylines_count = 100,
+     max_bars_back = 2000, pyramiding = 0, default_qty_type = strategy.fixed, default_qty_value = 1,
+     process_orders_on_close = true, calc_on_every_tick = false,
+     commission_type = strategy.commission.cash_per_contract, commission_value = 150, slippage = 1)
+

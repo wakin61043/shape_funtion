@@ -1,0 +1,7 @@
+// This Pine Script® code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+// TXChart 圖層指標版 — 由 github.com/wakin61043/shape_funtion 的分析圖層移植
+//@version=6
+indicator("TXChart 圖層（SMC 分析）", shorttitle = "TXChart 圖層", overlay = true,
+     max_boxes_count = 500, max_lines_count = 500, max_labels_count = 500, max_polylines_count = 100,
+     max_bars_back = 2000)
+

@@ -56,12 +56,38 @@ def get_api_key() -> str:
     )
 
 
-def save_api_key(key: str) -> Path:
+def save_env(name: str, value: str) -> Path:
+    """寫入（或更新）%USERPROFILE%\\.txchart\\.env 裡的一個值，其他行保留。"""
     path = user_dir() / ".env"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(f"FUGLE_API_KEY={key.strip()}\n", encoding="utf-8")
-    os.environ["FUGLE_API_KEY"] = key.strip()
+    lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    lines = [ln for ln in lines if not ln.strip().startswith(f"{name}=")]
+    lines.append(f"{name}={value.strip()}")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    os.environ[name] = value.strip()
     return path
+
+
+def save_api_key(key: str) -> Path:
+    return save_env("FUGLE_API_KEY", key)
+
+
+def ask_password(min_len: int) -> str | None:
+    """在主控台請使用者設定手機登入密碼（打包版第一次用網頁版時）。取消回傳 None。"""
+    print(f"第一次使用手機連線：請設定一組登入密碼（至少 {min_len} 個字），手機開網頁時要輸入。")
+    while True:
+        try:
+            pw = input("TXCHART_PASSWORD = ").strip()
+        except (EOFError, KeyboardInterrupt):
+            return None
+        if not pw:
+            return None
+        if len(pw) >= min_len:
+            break
+        print(f"太短了，至少要 {min_len} 個字。")
+    path = save_env("TXCHART_PASSWORD", pw)
+    print(f"已儲存到 {path}")
+    return pw
 
 
 def ask_api_key() -> str | None:

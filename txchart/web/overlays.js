@@ -13,6 +13,41 @@
     'fib-leg': { stroke: 'rgba(154,164,178,0.45)', text: '#9aa4b2' },
     'pat-bull': { stroke: '#ff7a7f', text: '#ff7a7f' },
     'pat-bear': { stroke: '#4fd18b', text: '#4fd18b' },
+    // 破壞塊：顏色依新角色（支撐紅、壓力綠），斜線感用較淡的填色區分
+    'bb-bull': { stroke: 'rgba(229,72,77,0.6)', fill: 'rgba(229,72,77,0.06)', text: '#ff8a8e', dash: [6, 3] },
+    'bb-bear': { stroke: 'rgba(47,163,107,0.6)', fill: 'rgba(47,163,107,0.06)', text: '#5fd39a', dash: [6, 3] },
+    // 市場結構
+    'ms-bos-bull': { stroke: 'rgba(255,122,127,0.85)', text: '#ff7a7f' },
+    'ms-bos-bear': { stroke: 'rgba(79,209,139,0.85)', text: '#4fd18b' },
+    'ms-choch-bull': { stroke: '#ff5c63', text: '#ff5c63', width: 2 },
+    'ms-choch-bear': { stroke: '#2fd17a', text: '#2fd17a', width: 2 },
+    'ms-swing': { text: '#b8c0cc' },
+    'ms-trend-bull': { text: '#ff7a7f', offset: 26 },
+    'ms-trend-bear': { text: '#4fd18b', offset: 26 },
+    // FVG
+    'fvg-bull': { stroke: 'rgba(255,128,171,0.55)', fill: 'rgba(255,128,171,0.12)', text: '#ff9ec0' },
+    'fvg-bear': { stroke: 'rgba(77,208,225,0.55)', fill: 'rgba(77,208,225,0.12)', text: '#7fe0ec' },
+    'fvg-ce': { stroke: 'rgba(200,200,210,0.45)' },
+    'ifvg-bull': { stroke: 'rgba(255,128,171,0.7)', fill: 'rgba(255,128,171,0.05)', text: '#ff9ec0', dash: [2, 3] },
+    'ifvg-bear': { stroke: 'rgba(77,208,225,0.7)', fill: 'rgba(77,208,225,0.05)', text: '#7fe0ec', dash: [2, 3] },
+    // 流動性
+    'liq-eqh': { stroke: 'rgba(196,132,255,0.9)', text: '#c484ff' },
+    'liq-eql': { stroke: 'rgba(196,132,255,0.9)', text: '#c484ff' },
+    'liq-taken': { stroke: 'rgba(140,120,170,0.5)', text: '#8c78aa' },
+    'liq-session': { stroke: 'rgba(220,220,230,0.6)', text: '#dcdce6' },
+    'liq-sweep-high': { text: '#c484ff' },
+    'liq-sweep-low': { text: '#c484ff' },
+    // 溢價折價／OTE
+    'pd-premium': { stroke: 'rgba(0,0,0,0)', fill: 'rgba(47,163,107,0.05)', text: '#5fd39a', labelLeft: true },
+    'pd-discount': { stroke: 'rgba(0,0,0,0)', fill: 'rgba(229,72,77,0.05)', text: '#ff8a8e', labelLeft: true },
+    'pd-eq': { stroke: 'rgba(200,200,210,0.6)', text: '#c8c8d2' },
+    'pd-ote': { stroke: 'rgba(230,195,74,0.7)', fill: 'rgba(230,195,74,0.10)', text: '#e6c34a' },
+    'pd-ote-line': { stroke: 'rgba(230,195,74,0.9)', text: '#e6c34a' },
+    // VWAP
+    'vwap': { stroke: '#f5d76e', text: '#f5d76e', width: 1.5 },
+    'vwap-band1': { stroke: 'rgba(245,215,110,0.5)', text: 'rgba(245,215,110,0.8)', width: 1 },
+    'vwap-band2': { stroke: 'rgba(245,215,110,0.3)', text: 'rgba(245,215,110,0.6)', width: 1 },
+    'orb': { stroke: 'rgba(130,170,255,0.5)', fill: 'rgba(130,170,255,0.05)', text: '#a0bfff', dash: [4, 4] },
   };
   const st = (k) => STYLE[k] || { stroke: '#888', fill: 'rgba(136,136,136,0.1)', text: '#aaa' };
 
@@ -35,10 +70,16 @@
         const ts = chart.timeScale();
         const X = (t, w) => (t == null ? w : ts.timeToCoordinate(t));
         const Y = (p) => candles.priceToCoordinate(p);
-        const W = mediaSize.width;
+        // 「延伸到最新」的圖形：即時模式畫到畫布右緣；拖回過去時畫到分析截止那根 K 為止
+        let W = mediaSize.width;
+        if (anchor !== null) {
+          const xa = ts.timeToCoordinate(anchor);
+          if (xa !== null) W = Math.min(W, xa + ts.options().barSpacing / 2);
+        }
         ctx.save();
         ctx.font = '11px "Microsoft JhengHei", "PingFang TC", sans-serif';
         ctx.textBaseline = 'middle';
+        const slots = []; // 右側對齊的標籤已佔用的高度，避免疊在一起
         for (const s of this.shapes) {
           const c = st(s.style);
           if (s.kind === 'box') {
@@ -50,22 +91,29 @@
               ctx.fillRect(x1, y1, x2 - x1, y2 - y1);
               ctx.strokeStyle = c.stroke;
               ctx.lineWidth = 1;
-              ctx.setLineDash(s.faded ? [3, 3] : []);
+              ctx.setLineDash(s.faded ? [3, 3] : c.dash || []);
               ctx.strokeRect(x1 + 0.5, y1 + 0.5, x2 - x1, y2 - y1);
               ctx.globalAlpha = 1;
             } else if (s.label) {
-              label(ctx, s.label, s.end == null ? x2 - 6 : Math.max(x1, 0) + 4, (y1 + y2) / 2, c.text, s.end == null);
+              const right = s.end == null && !c.labelLeft;
+              label(ctx, s.label, right ? x2 - 6 : Math.max(x1, 0) + 4, c.labelLeft ? Math.min(y1, y2) + 10 : (y1 + y2) / 2, c.text, right, right && slots);
             }
           } else if (!back && s.kind === 'hline') {
             const x1 = X(s.start, W), x2 = X(s.end, W), y = Y(s.price);
             if (x1 == null || x2 == null || y == null) continue;
-            line(ctx, [[x1, y], [x2, y]], c.stroke, s.dashed, s.style === 'fib-key' ? 1.5 : 1);
-            if (s.label) label(ctx, s.label, s.end == null ? x2 - 6 : x2 + 4, y - 7, c.text, s.end == null);
+            line(ctx, [[x1, y], [x2, y]], c.stroke, s.dashed, c.width || (s.style === 'fib-key' ? 1.5 : 1));
+            if (s.label) label(ctx, s.label, s.end == null ? x2 - 6 : x2 + 4, y - 7, c.text, s.end == null, s.end == null && slots);
           } else if (!back && s.kind === 'polyline') {
             const pts = s.points.map(([t, p]) => [X(t, W), Y(p)]);
             if (pts.some(([x, y]) => x == null || y == null)) continue;
-            line(ctx, pts, c.stroke, s.dashed, 1.5);
+            line(ctx, pts, c.stroke, s.dashed, c.width || 1.5);
             if (s.label) label(ctx, s.label, pts[pts.length - 1][0] + 4, pts[pts.length - 1][1], c.text, false);
+          } else if (!back && s.kind === 'text') {
+            const x = X(s.time, W), y = Y(s.price);
+            if (x == null || y == null) continue;
+            const off = c.offset || 12;
+            const w = ctx.measureText(s.text).width;
+            label(ctx, s.text, x - w / 2, s.above ? y - off : y + off, c.text, false);
           }
         }
         ctx.restore();
@@ -81,8 +129,16 @@
     ctx.stroke();
     ctx.setLineDash([]);
   }
-  function label(ctx, text, x, y, color, alignRight) {
+  function label(ctx, text, x, y, color, alignRight, slots) {
     const w = ctx.measureText(text).width;
+    if (slots) {
+      // 依序試 y、y+16、y-16、y+32…，找一個不和已放好的標籤重疊的位置
+      for (let i = 0; i < 60; i++) {
+        const cand = y + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 16;
+        if (slots.every((v) => Math.abs(v - cand) >= 16)) { y = cand; break; }
+      }
+      slots.push(y);
+    }
     const left = alignRight ? x - w : x;
     ctx.fillStyle = 'rgba(14,17,22,0.75)';
     ctx.fillRect(left - 3, y - 8, w + 6, 16);
@@ -117,6 +173,7 @@
   }
   async function apply(patch, url = '/api/settings') {
     try { settings = await post(url, patch); } catch (_) { return; }
+    tx.remember(settings);
     render();
     refresh();
   }
@@ -221,25 +278,59 @@
 
   async function init() {
     try {
-      [modules, settings] = await Promise.all([
-        fetch('/api/modules').then((r) => r.json()),
-        fetch('/api/settings').then((r) => r.json()),
-      ]);
+      // 等主程式確認過設定（雲端主機重啟時會先用手機上記住的設定補回）
+      [modules, settings] = await Promise.all([fetch('/api/modules').then((r) => r.json()), tx.ready]);
     } catch (_) { return; }
+    if (!settings) return;
     render();
     refresh();
   }
+
+  // ---- 分析截止點：跟著畫面右緣走 -------------------------------------------
+  // 圖拖回過去時，圖層改用「畫面右緣那根 K 以前」的資料計算，就像當時即時看盤看到的樣子；
+  // 拖回最新（最後一根完成的 K 在畫面內）就恢復即時模式。
+  let anchor = null; // 畫面右緣 K 棒時間；null = 即時
+  const anchorEl = document.getElementById('anchor');
+  const fmt = (t) => {
+    const d = new Date(t * 1000), p = (n) => String(n).padStart(2, '0');
+    return `${d.getUTCFullYear()}/${p(d.getUTCMonth() + 1)}/${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
+  };
+  function viewAnchor() {
+    const r = chart.timeScale().getVisibleLogicalRange();
+    const bars = tx.bars();
+    if (!r || bars.length < 2) return null;
+    const idx = Math.floor(r.to);
+    if (idx >= bars.length - 2) return null; // 最後一根完成的 K 在畫面內 → 即時
+    return bars[Math.max(idx, 0)].time;
+  }
+  function showAnchor() {
+    anchorEl.hidden = anchor === null;
+    if (anchor !== null) anchorEl.textContent = `圖層分析至 ${fmt(anchor)}・按此回到最新`;
+  }
+  anchorEl.addEventListener('click', () => chart.timeScale().scrollToPosition(chart.timeScale().options().rightOffset, false));
+  let rangeTimer = null;
+  chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
+    clearTimeout(rangeTimer);
+    rangeTimer = setTimeout(() => {
+      const next = viewAnchor();
+      if (next === anchor) return;
+      anchor = next;
+      showAnchor();
+      refresh();
+    }, 250);
+  });
 
   // ---- 取圖形 ---------------------------------------------------------------
   let seq = 0;
   async function refresh() {
     const my = ++seq;
     const tf = tx.tf;
+    const until = anchor;
     let data = { overlays: {} };
     try {
-      data = await (await fetch(`/api/overlays?tf=${tf}`)).json();
+      data = await (await fetch(`/api/overlays?tf=${tf}` + (until !== null ? `&until=${until}` : ''))).json();
     } catch (_) { return; }
-    if (my !== seq || tf !== tx.tf) return; // 已有較新的請求
+    if (my !== seq || tf !== tx.tf || until !== anchor) return; // 已有較新的請求
     const all = Object.values(data.overlays || {}).flat();
     prim.set(all.filter((s) => s.kind !== 'marker'));
     markers.setMarkers(
@@ -258,12 +349,15 @@
   let lastTime = null;
   tx.onReload.push((tf, bars) => {
     lastTime = bars.length ? bars[bars.length - 1].time : null;
+    anchor = viewAnchor();
+    showAnchor();
     refresh();
   });
   tx.onBars.push((tf, list) => {
     // 只有新 K 棒出現（上一根完成）才重算
     const newest = list.reduce((m, b) => Math.max(m, b.time), lastTime ?? 0);
-    if (lastTime !== null && newest > lastTime) refresh();
+    // 拖回過去時分析截止點固定，新 K 不影響結果，不必重算
+    if (lastTime !== null && newest > lastTime && anchor === null) refresh();
     lastTime = newest;
   });
 

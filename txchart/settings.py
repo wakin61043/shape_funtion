@@ -47,6 +47,7 @@ class SettingsStore:
         self.path = path or settings_path()
         self._lock = threading.Lock()
         self.version = 0
+        self.fresh = not self.path.exists()  # 從沒存過設定（例如雲端主機剛重啟）
         self._data = self._load()
 
     def _load(self) -> dict[str, Any]:
@@ -76,6 +77,7 @@ class SettingsStore:
                     merged["params"][key].update(values)
             self._data = normalize(merged)
             self.version += 1
+            self.fresh = False
             self._save()
             return json.loads(json.dumps(self._data))
 
