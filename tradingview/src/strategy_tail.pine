@@ -1,0 +1,15 @@
+
+// ═══ 下單（只在策略版）═══
+// 訊號在 K 棒收盤成立，以收盤價成交（process_orders_on_close）；停損停利從下一根開始生效。
+if exitChoch and strategy.position_size > 0 and msBearBrk and msBearChoch
+    strategy.close("多", comment = "反向CHoCH")
+if exitChoch and strategy.position_size < 0 and msBullBrk and msBullChoch
+    strategy.close("空", comment = "反向CHoCH")
+if flatEnd and sessLastBar
+    strategy.close_all(comment = "收盤平倉")
+if longSig and strategy.position_size <= 0
+    strategy.entry("多", strategy.long, comment = "多 " + lWhy)
+    strategy.exit("多出", "多", stop = lStop, limit = lTp, comment_loss = "停損", comment_profit = "停利")
+if shortSig and strategy.position_size >= 0
+    strategy.entry("空", strategy.short, comment = "空 " + sWhy)
+    strategy.exit("空出", "空", stop = sStop, limit = sTp, comment_loss = "停損", comment_profit = "停利")

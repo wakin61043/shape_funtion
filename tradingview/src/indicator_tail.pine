@@ -1,0 +1,6 @@
+
+// ═══ 警報（只在指標版）：在「建立警報」選這個指標，條件選下面任一項 ═══
+alertcondition(longSig, "TXChart 做多訊號", "TXChart 做多訊號 {{ticker}} 收盤 {{close}}")
+alertcondition(shortSig, "TXChart 做空訊號", "TXChart 做空訊號 {{ticker}} 收盤 {{close}}")
+alertcondition(msBullBrk and msBullChoch, "結構轉多 CHoCH", "TXChart 結構轉多（CHoCH）{{ticker}} {{close}}")
+alertcondition(msBearBrk and msBearChoch, "結構轉空 CHoCH", "TXChart 結構轉空（CHoCH）{{ticker}} {{close}}")

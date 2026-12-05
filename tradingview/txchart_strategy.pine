@@ -1,0 +1,1138 @@
+// This Pine Script® code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+// TXChart 策略回測版 — 由 github.com/wakin61043/shape_funtion 的分析圖層移植
+// 注意：本專案先前研究（docs/SMC_SOURCES.md）發現這些訊號單獨使用、扣掉成本後沒有優勢，回測結果請保守看待。
+//@version=6
+strategy("TXChart 策略回測（SMC 圖層）", shorttitle = "TXChart 策略", overlay = true,
+     max_boxes_count = 500, max_lines_count = 500, max_labels_count = 500, max_polylines_count = 100,
+     max_bars_back = 2000, pyramiding = 0, default_qty_type = strategy.fixed, default_qty_value = 1,
+     process_orders_on_close = true, calc_on_every_tick = false,
+     commission_type = strategy.commission.cash_per_contract, commission_value = 150, slippage = 1)
+
+// ─────────────────────────────────────────────────────────────────────────────
+// TXChart 分析核心（由 txchart/analysis/*.py 逐條移植；規則與預設參數相同）
+// 所有判斷都只用「已收完的 K」與「已確認的轉折點」（右側 swing 根走完才確認）。
+// 這段程式由 tradingview/build.py 同時組進指標版與策略版，修改請改 src/core.pine。
+// ─────────────────────────────────────────────────────────────────────────────
+
+const string TZ = "Asia/Taipei"
+const int ATR_LEN = 14
+const int MAX_LOOK = 1500
+const int PAT_WAIT = 60
+const string SWING_TIP = "左右各幾根 K 都比它低（高）才算轉折點；越大越只抓大波段"
+
+const color C_BULL = #e5484d
+const color C_BEAR = #2fa36b
+const color C_BULL_TX = #ff8a8e
+const color C_BEAR_TX = #5fd39a
+const color C_RES = #ffa63d
+const color C_SUP = #4c8dff
+const color C_FIB = #9aa4b2
+const color C_FIBKEY = #e6c34a
+const color C_FVG_BULL = #ff80ab
+const color C_FVG_BEAR = #4dd0e1
+const color C_LIQ = #c484ff
+const color C_SESS = #dcdce6
+const color C_VWAP = #f5d76e
+const color C_SW = #b8c0cc
+const color C_NONE = #00000000
+
+// ═══ 參數 ═══
+const string G0 = "共用"
+sessMode = input.string("台指期日夜盤", "盤別切段", options = ["台指期日夜盤", "TradingView 交易時段"], group = G0, tooltip = "台指期日夜盤：日盤 08:45–13:45、夜盤 15:00–05:00 各算一盤（台北時間），與看盤程式相同。其他商品請選 TradingView 交易時段")
+extendBars = input.int(5, "圖形往右延伸 K 數", minval = 0, maxval = 50, group = G0)
+
+const string G_OB = "訂單塊 OB"
+obOn = input.bool(true, "顯示訂單塊", group = G_OB)
+obSwing = input.int(5, "轉折判定 K 數", minval = 2, maxval = 20, group = G_OB, tooltip = SWING_TIP)
+obMaxEach = input.int(4, "多空各顯示幾個", minval = 1, maxval = 10, group = G_OB)
+obShowBroken = input.bool(false, "顯示已失效的", group = G_OB)
+obDispAtr = input.float(1.0, "位移 K 門檻（ATR 倍數）", minval = 0.0, maxval = 3.0, step = 0.1, group = G_OB, tooltip = "突破段至少要有一根實體這麼大的同向 K 才算訂單塊；0 = 不過濾")
+obShowBreaker = input.bool(true, "顯示破壞塊", group = G_OB)
+
+const string G_MS = "市場結構 BOS/CHoCH"
+msOn = input.bool(true, "顯示市場結構", group = G_MS)
+msSwing = input.int(5, "轉折判定 K 數", minval = 2, maxval = 20, group = G_MS, tooltip = SWING_TIP)
+msMaxEvents = input.int(6, "顯示幾次突破", minval = 1, maxval = 20, group = G_MS)
+msCloseBreak = input.bool(true, "以收盤價判定突破", group = G_MS, tooltip = "關閉則影線超過就算突破")
+msShowSwings = input.bool(true, "標示 HH/HL/LH/LL", group = G_MS)
+
+const string G_FVG = "FVG 缺口"
+fvgOn = input.bool(false, "顯示 FVG", group = G_FVG)
+fvgMinAtr = input.float(0.3, "最小缺口（ATR 倍數）", minval = 0.0, maxval = 3.0, step = 0.1, group = G_FVG)
+fvgMaxEach = input.int(3, "多空各顯示幾個", minval = 1, maxval = 10, group = G_FVG)
+fvgShowCe = input.bool(true, "顯示 50% 中線（CE）", group = G_FVG)
+fvgShowIfvg = input.bool(true, "顯示反轉缺口（IFVG）", group = G_FVG)
+fvgMerge = input.bool(true, "合併連續缺口", group = G_FVG)
+
+const string G_LIQ = "流動性"
+liqOn = input.bool(false, "顯示流動性", group = G_LIQ)
+liqSwing = input.int(3, "轉折判定 K 數", minval = 2, maxval = 20, group = G_LIQ, tooltip = SWING_TIP)
+liqTolAtr = input.float(0.25, "等高等低容許差（ATR 倍數）", minval = 0.05, maxval = 2.0, step = 0.05, group = G_LIQ)
+liqMaxLevels = input.int(4, "多空各顯示幾條", minval = 1, maxval = 10, group = G_LIQ)
+liqShowSweeps = input.bool(true, "標示掃蕩（假突破）", group = G_LIQ)
+liqShowSess = input.bool(true, "顯示前一盤高低", group = G_LIQ)
+
+const string G_PD = "溢價折價 / OTE"
+pdOn = input.bool(false, "顯示溢價折價", group = G_PD)
+pdSwing = input.int(5, "轉折判定 K 數", minval = 2, maxval = 20, group = G_PD, tooltip = SWING_TIP)
+pdShowPd = input.bool(true, "顯示溢價／折價區", group = G_PD)
+pdShowOte = input.bool(true, "顯示 OTE（0.618～0.786）", group = G_PD)
+
+const string G_VW = "VWAP"
+vwOn = input.bool(false, "顯示 VWAP", group = G_VW)
+vwBand1 = input.float(1.0, "內通道（σ 倍數）", minval = 0.0, maxval = 4.0, step = 0.5, group = G_VW, tooltip = "0 = 不顯示")
+vwBand2 = input.float(2.0, "外通道（σ 倍數）", minval = 0.0, maxval = 4.0, step = 0.5, group = G_VW, tooltip = "0 = 不顯示")
+orMinutes = input.int(30, "開盤區間（分鐘）", minval = 0, maxval = 120, step = 5, group = G_VW, tooltip = "0 = 不顯示")
+
+const string G_FIB = "斐波那契"
+fibOn = input.bool(false, "顯示斐波那契", group = G_FIB)
+fibLookback = input.int(120, "波段範圍（K 數）", minval = 20, maxval = 1000, step = 10, group = G_FIB)
+fibExt = input.bool(false, "顯示延伸位（1.272、1.618）", group = G_FIB)
+
+const string G_SR = "支撐壓力"
+srOn = input.bool(true, "顯示支撐壓力", group = G_SR)
+srSwing = input.int(5, "轉折判定 K 數", minval = 2, maxval = 20, group = G_SR, tooltip = SWING_TIP)
+srLookback = input.int(400, "統計範圍（K 數）", minval = 50, maxval = 1500, step = 50, group = G_SR)
+srTolAtr = input.float(0.6, "合併容許（ATR 倍數）", minval = 0.1, maxval = 3.0, step = 0.1, group = G_SR)
+srMinTouches = input.int(2, "最少觸及次數", minval = 2, maxval = 10, group = G_SR)
+srMaxZones = input.int(5, "最多顯示幾區", minval = 1, maxval = 15, group = G_SR)
+
+const string G_PAT = "型態（雙頂底、頭肩）"
+patOn = input.bool(false, "顯示型態", group = G_PAT)
+patSwing = input.int(4, "轉折判定 K 數", minval = 2, maxval = 20, group = G_PAT, tooltip = SWING_TIP)
+patTolAtr = input.float(0.8, "兩頂（兩肩）容許差（ATR 倍數）", minval = 0.1, maxval = 3.0, step = 0.1, group = G_PAT)
+patDepthAtr = input.float(1.5, "最小深度（ATR 倍數）", minval = 0.5, maxval = 5.0, step = 0.1, group = G_PAT)
+patMax = input.int(4, "最多顯示幾個", minval = 1, maxval = 10, group = G_PAT)
+
+const string G_ST = "訊號：進場條件"
+useOB = input.bool(true, "訂單塊首次回測", group = G_ST, tooltip = "有效的多方 OB 第一次被影線碰到、收盤沒跌破 → 做多；空方對稱")
+useFVG = input.bool(true, "FVG 首次回測", group = G_ST, tooltip = "未回補的多方缺口第一次被影線碰到、收盤沒跌破缺口下緣 → 做多；空方對稱")
+useBrk = input.bool(false, "結構突破", group = G_ST, tooltip = "收盤突破已確認轉折高點 → 做多；跌破轉折低點 → 做空")
+brkMode = input.string("只做 CHoCH", "結構突破種類", options = ["只做 CHoCH", "BOS 與 CHoCH"], group = G_ST)
+useSweep = input.bool(false, "流動性掃蕩反轉", group = G_ST, tooltip = "影線掃過轉折低點、收盤收回 → 做多；掃高點收回 → 做空")
+usePat = input.bool(true, "型態成立（收盤突破頸線）", group = G_ST, tooltip = "雙底／頭肩底成立 → 做多；雙頂／頭肩頂成立 → 做空")
+
+const string G_FL = "訊號：過濾"
+fTrend = input.bool(true, "順市場結構", group = G_FL, tooltip = "做多只在結構為多（最近一次突破向上）時；做空相反")
+fPD = input.bool(true, "回測型進場需在折價／溢價區", group = G_FL, tooltip = "只套用在 OB、FVG、掃蕩：做多需收在交易區間 50%（EQ）以下，做空需在 EQ 以上")
+fVwap = input.bool(false, "VWAP 同側", group = G_FL, tooltip = "做多需收在本盤 VWAP 之上，做空需在之下")
+sessAllow = input.string("日夜盤都做", "交易時段", options = ["日夜盤都做", "只做日盤", "只做夜盤"], group = G_FL, tooltip = "只在「台指期日夜盤」切段時有作用")
+noNewMins = input.int(15, "收盤前幾分鐘不進新單", minval = 0, maxval = 120, group = G_FL)
+
+const string G_RK = "訊號：停損停利"
+stopMode = input.string("訊號區間外緣", "停損位置", options = ["訊號區間外緣", "ATR 倍數"], group = G_RK, tooltip = "訊號區間：OB／FVG 的下緣、突破前的轉折低點、掃蕩 K 的低點、型態最低點（做空對稱），再加緩衝")
+stopBuf = input.float(0.2, "區間停損緩衝（ATR 倍數）", minval = 0.0, maxval = 3.0, step = 0.1, group = G_RK)
+stopAtr = input.float(1.5, "ATR 停損倍數", minval = 0.3, maxval = 10.0, step = 0.1, group = G_RK)
+maxRiskAtr = input.float(3.0, "單筆最大風險（ATR 倍數）", minval = 0.5, maxval = 20.0, step = 0.5, group = G_RK, tooltip = "停損距離超過這個就不進場")
+rr = input.float(2.0, "停利（風險報酬比 R）", minval = 0.0, maxval = 10.0, step = 0.5, group = G_RK, tooltip = "0 = 不設停利")
+exitChoch = input.bool(true, "反向 CHoCH 出場", group = G_RK)
+flatEnd = input.bool(true, "每盤收盤平倉（當沖）", group = G_RK)
+
+// ═══ 資料型別 ═══
+type Mark
+    int idx
+    float price
+    string txt
+    bool above = false
+
+type Brk
+    int idx
+    int swIdx
+    float price
+    bool bull = false
+    bool choch = false
+
+type OB
+    bool bull = false
+    int idx
+    int bosIdx
+    float top
+    float bottom
+    int brokenIdx = na
+    bool touched = false
+    bool fvg = false
+    int deadIdx = na
+
+type Gap
+    bool bull = false
+    int idx
+    float top
+    float bottom
+    float remaining
+    int filledIdx = na
+    int invIdx = na
+    int deadIdx = na
+    bool touched = false
+
+type Pool
+    bool isHigh = false
+    float level
+    int firstIdx
+    int count
+    int confirmed
+    int sweptIdx = na
+
+type Piv
+    int idx
+    float price
+    bool isHigh = false
+    float atr
+
+type Pat
+    string name
+    bool bull = false
+    array<int> idxs
+    array<float> prices
+    bool flatNeck = false
+    int n1Idx
+    float n1P
+    int n2Idx
+    float n2P
+    int lastIdx
+    int confIdx = na
+
+type Zone
+    float top
+    float bottom
+    int touches
+    int firstIdx
+
+// ═══ 共用函式 ═══
+// 轉折點（swings.find_pivots）：左側嚴格大於、右側大於等於；在 swing 根之後確認
+f_pivHigh(int s) =>
+    bool ok = bar_index >= 2 * s
+    if ok
+        float h = high[s]
+        for j = 1 to s
+            if h <= high[s + j]
+                ok := false
+                break
+        if ok
+            for j = 1 to s
+                if h < high[s - j]
+                    ok := false
+                    break
+    ok
+
+f_pivLow(int s) =>
+    bool ok = bar_index >= 2 * s
+    if ok
+        float l = low[s]
+        for j = 1 to s
+            if l >= low[s + j]
+                ok := false
+                break
+        if ok
+            for j = 1 to s
+                if l > low[s - j]
+                    ok := false
+                    break
+    ok
+
+f_sessStart(int t) =>
+    int hm = hour(t, TZ) * 100 + minute(t, TZ)
+    int y = year(t, TZ)
+    int mo = month(t, TZ)
+    int d = dayofmonth(t, TZ)
+    int res = timestamp(TZ, y, mo, d, 8, 45)
+    if hm >= 1500
+        res := timestamp(TZ, y, mo, d, 15, 0)
+    else if hm < 845
+        res := timestamp(TZ, y, mo, d, 15, 0) - 86400000
+    res
+
+f_neck(Pat pt, int j) =>
+    float r = pt.n1P
+    if not pt.flatNeck and pt.n2Idx != pt.n1Idx
+        r := pt.n1P + (pt.n2P - pt.n1P) * (j - pt.n1Idx) / (pt.n2Idx - pt.n1Idx)
+    r
+
+f_mkPat(string name, bool bull, array<Piv> pts, bool flat, Piv n1, Piv n2) =>
+    array<int> ix = array.new<int>()
+    array<float> px = array.new<float>()
+    for q in pts
+        ix.push(q.idx)
+        px.push(q.price)
+    Pat.new(name = name, bull = bull, idxs = ix, prices = px, flatNeck = flat, n1Idx = n1.idx, n1P = n1.price, n2Idx = n2.idx, n2P = n2.price, lastIdx = pts.last().idx)
+
+f_px(float p) =>
+    str.tostring(p, "#,##0")
+
+f_tag(int x, float y, string txt, color c) =>
+    label.new(x, y, txt, xloc = xloc.bar_index, color = C_NONE, style = label.style_label_left, textcolor = c, size = size.small)
+
+// ═══ ATR（簡單平均，前 13 根用已有資料平均）與盤別 ═══
+float trv = ta.tr(true)
+float trSma = ta.sma(trv, ATR_LEN)
+float trCum = ta.cum(trv)
+float atrv = na(trSma) ? trCum / (bar_index + 1) : trSma
+
+bool isTx = sessMode == "台指期日夜盤"
+int sStart = f_sessStart(time)
+int sEnd = hour(sStart, TZ) == 15 ? sStart + 14 * 3600000 : sStart + 5 * 3600000
+bool newSess = isTx ? (bar_index == 0 or sStart != sStart[1]) : (bar_index == 0 or session.isfirstbar)
+bool sessLastBar = isTx ? time_close >= sEnd : session.islastbar
+bool isDaySess = hour(sStart, TZ) == 8
+
+// ═══ VWAP、開盤區間、前一盤高低（vwap.py、liquidity.session_levels）═══
+var float vPV = 0.0
+var float vPV2 = 0.0
+var float vV = 0.0
+var int sessT0 = na
+var float orHi = na
+var float orLo = na
+var float curHi = na
+var float curLo = na
+var float prevHi = na
+var float prevLo = na
+if newSess
+    vPV := 0.0
+    vPV2 := 0.0
+    vV := 0.0
+    sessT0 := isTx ? sStart : time
+    orHi := high
+    orLo := low
+    prevHi := curHi
+    prevLo := curLo
+    curHi := high
+    curLo := low
+else
+    curHi := math.max(curHi, high)
+    curLo := math.min(curLo, low)
+    if time < sessT0 + orMinutes * 60000
+        orHi := math.max(orHi, high)
+        orLo := math.min(orLo, low)
+float vol1 = na(volume) or volume <= 0 ? 1.0 : volume
+vPV += hlc3 * vol1
+vPV2 += hlc3 * hlc3 * vol1
+vV += vol1
+float vwapV = vPV / vV
+float vwapSd = math.sqrt(math.max(vPV2 / vV - vwapV * vwapV, 0.0))
+bool orDone = time_close >= sessT0 + orMinutes * 60000
+
+// ═══ 市場結構 BOS / CHoCH（structure.py）═══
+bool msPH = f_pivHigh(msSwing)
+bool msPL = f_pivLow(msSwing)
+var float msHiP = na
+var int msHiI = na
+var bool msHiUsed = true
+var float msLoP = na
+var int msLoI = na
+var bool msLoUsed = true
+var int msTrend = 0
+var float msPrevHiP = na
+var float msPrevLoP = na
+var array<Mark> msMarks = array.new<Mark>()
+var array<Brk> msBreaks = array.new<Brk>()
+if msPH
+    float p = high[msSwing]
+    if not na(msPrevHiP)
+        msMarks.push(Mark.new(bar_index - msSwing, p, p > msPrevHiP ? "HH" : "LH", true))
+    msPrevHiP := p
+    msHiP := p
+    msHiI := bar_index - msSwing
+    msHiUsed := false
+if msPL
+    float p = low[msSwing]
+    if not na(msPrevLoP)
+        msMarks.push(Mark.new(bar_index - msSwing, p, p > msPrevLoP ? "HL" : "LL", false))
+    msPrevLoP := p
+    msLoP := p
+    msLoI := bar_index - msSwing
+    msLoUsed := false
+bool msBullBrk = false
+bool msBearBrk = false
+bool msBullChoch = false
+bool msBearChoch = false
+float msBullRef = na  // 做多突破時，最近一個已確認的轉折低點（停損參考）
+float msBearRef = na
+if not na(msHiP) and not msHiUsed and (msCloseBreak ? close : high) > msHiP
+    msHiUsed := true
+    msBullBrk := true
+    msBullChoch := msTrend != 1
+    msBullRef := msLoP
+    msBreaks.push(Brk.new(bar_index, msHiI, msHiP, true, msBullChoch))
+    msTrend := 1
+if not na(msLoP) and not msLoUsed and (msCloseBreak ? close : low) < msLoP
+    msLoUsed := true
+    msBearBrk := true
+    msBearChoch := msTrend != -1
+    msBearRef := msHiP
+    msBreaks.push(Brk.new(bar_index, msLoI, msLoP, false, msBearChoch))
+    msTrend := -1
+if msBreaks.size() > 40
+    msBreaks.shift()
+if msMarks.size() > 120
+    msMarks.shift()
+
+// ═══ 訂單塊（order_blocks.py）═══
+bool obPH = f_pivHigh(obSwing)
+bool obPL = f_pivLow(obSwing)
+var float obHiP = na
+var int obHiI = na
+var bool obHiUsed = true
+var float obLoP = na
+var int obLoI = na
+var bool obLoUsed = true
+var array<OB> obs = array.new<OB>()
+if obPH
+    obHiP := high[obSwing]
+    obHiI := bar_index - obSwing
+    obHiUsed := false
+if obPL
+    obLoP := low[obSwing]
+    obLoI := bar_index - obSwing
+    obLoUsed := false
+// 更新既有訂單塊（不含本根新產生的）
+bool obBullTouch = false
+bool obBearTouch = false
+float obBullZone = na
+float obBearZone = na
+for ob in obs
+    if not na(ob.brokenIdx)
+        if na(ob.deadIdx) and ob.brokenIdx < bar_index
+            if (ob.bull and close > ob.top) or (not ob.bull and close < ob.bottom)
+                ob.deadIdx := bar_index
+        continue
+    if ob.bull
+        if close < ob.bottom
+            ob.brokenIdx := bar_index
+        else if low <= ob.top
+            if not ob.touched
+                obBullTouch := true
+                obBullZone := na(obBullZone) ? ob.bottom : math.min(obBullZone, ob.bottom)
+            ob.touched := true
+    else
+        if close > ob.top
+            ob.brokenIdx := bar_index
+        else if high >= ob.bottom
+            if not ob.touched
+                obBearTouch := true
+                obBearZone := na(obBearZone) ? ob.top : math.max(obBearZone, ob.top)
+            ob.touched := true
+// 收盤突破轉折高點 → 多方 OB：前一個轉折低點到突破這根之間最低的陰線
+if not na(obHiP) and not obHiUsed and close > obHiP
+    obHiUsed := true
+    int st = math.max(not na(obLoI) and obLoI < bar_index ? obLoI : obHiI, bar_index - MAX_LOOK)
+    int pick = na
+    float pickL = na
+    int anyI = na
+    float anyL = na
+    for i = st to bar_index
+        int off = bar_index - i
+        if close[off] < open[off] and (na(pickL) or low[off] < pickL)
+            pick := i
+            pickL := low[off]
+        if na(anyL) or low[off] < anyL
+            anyI := i
+            anyL := low[off]
+    int obI = na(pick) ? anyI : pick
+    bool disp = obDispAtr <= 0
+    if not disp and obI < bar_index
+        for i = obI + 1 to bar_index
+            int off = bar_index - i
+            if close[off] - open[off] >= obDispAtr * atrv[off]
+                disp := true
+                break
+    if disp
+        bool hasF = false
+        int f0 = math.max(obI + 2, 2)
+        if f0 <= bar_index
+            for i = f0 to bar_index
+                int off = bar_index - i
+                if low[off] > high[off + 2]
+                    hasF := true
+                    break
+        int o = bar_index - obI
+        obs.push(OB.new(true, obI, bar_index, high[o], low[o], fvg = hasF))
+// 收盤跌破轉折低點 → 空方 OB：前一個轉折高點到跌破這根之間最高的陽線
+if not na(obLoP) and not obLoUsed and close < obLoP
+    obLoUsed := true
+    int st = math.max(not na(obHiI) and obHiI < bar_index ? obHiI : obLoI, bar_index - MAX_LOOK)
+    int pick = na
+    float pickH = na
+    int anyI = na
+    float anyH = na
+    for i = st to bar_index
+        int off = bar_index - i
+        if close[off] > open[off] and (na(pickH) or high[off] > pickH)
+            pick := i
+            pickH := high[off]
+        if na(anyH) or high[off] > anyH
+            anyI := i
+            anyH := high[off]
+    int obI = na(pick) ? anyI : pick
+    bool disp = obDispAtr <= 0
+    if not disp and obI < bar_index
+        for i = obI + 1 to bar_index
+            int off = bar_index - i
+            if open[off] - close[off] >= obDispAtr * atrv[off]
+                disp := true
+                break
+    if disp
+        bool hasF = false
+        int f0 = math.max(obI + 2, 2)
+        if f0 <= bar_index
+            for i = f0 to bar_index
+                int off = bar_index - i
+                if high[off] < low[off + 2]
+                    hasF := true
+                    break
+        int o = bar_index - obI
+        obs.push(OB.new(false, obI, bar_index, high[o], low[o], fvg = hasF))
+if obs.size() > 60
+    obs.shift()
+
+// ═══ FVG / IFVG（fvg.py）═══
+var array<Gap> gaps = array.new<Gap>()
+bool fvgBullTouch = false
+bool fvgBearTouch = false
+float fvgBullZone = na
+float fvgBearZone = na
+if bar_index >= 2
+    for g in gaps
+        if not na(g.deadIdx) or not na(g.filledIdx)
+            continue
+        if na(g.invIdx)
+            if g.bull
+                if close < g.bottom
+                    g.invIdx := bar_index
+                else
+                    if not g.touched and low <= g.top
+                        g.touched := true
+                        fvgBullTouch := true
+                        fvgBullZone := na(fvgBullZone) ? g.bottom : math.min(fvgBullZone, g.bottom)
+                    if low <= g.bottom
+                        g.filledIdx := bar_index
+                    else if low < g.remaining
+                        g.remaining := low
+            else
+                if close > g.top
+                    g.invIdx := bar_index
+                else
+                    if not g.touched and high >= g.bottom
+                        g.touched := true
+                        fvgBearTouch := true
+                        fvgBearZone := na(fvgBearZone) ? g.top : math.max(fvgBearZone, g.top)
+                    if high >= g.top
+                        g.filledIdx := bar_index
+                    else if high > g.remaining
+                        g.remaining := high
+        else
+            if g.bull and close > g.top
+                g.deadIdx := bar_index
+            else if not g.bull and close < g.bottom
+                g.deadIdx := bar_index
+    float minSize = atrv * fvgMinAtr
+    Gap ng = na
+    if low > high[2] and low - high[2] >= minSize
+        ng := Gap.new(true, bar_index, low, high[2], low)
+    else if high < low[2] and low[2] - high >= minSize
+        ng := Gap.new(false, bar_index, low[2], high, high)
+    if not na(ng)
+        bool merged = false
+        if fvgMerge and gaps.size() > 0
+            Gap pv = gaps.last()
+            if pv.idx == bar_index - 1 and pv.bull == ng.bull and na(pv.filledIdx) and na(pv.invIdx)
+                pv.idx := bar_index
+                pv.top := math.max(pv.top, ng.top)
+                pv.bottom := math.min(pv.bottom, ng.bottom)
+                pv.remaining := pv.bull ? pv.top : pv.bottom
+                merged := true
+        if not merged
+            gaps.push(ng)
+    // 已回補、已失效的不再需要
+    if gaps.size() > 0
+        for i = gaps.size() - 1 to 0
+            Gap g = gaps.get(i)
+            if not na(g.filledIdx) or not na(g.deadIdx)
+                gaps.remove(i)
+    if gaps.size() > 60
+        gaps.shift()
+
+// ═══ 流動性：等高等低、掃蕩（liquidity.py）═══
+bool lqPH = f_pivHigh(liqSwing)
+bool lqPL = f_pivLow(liqSwing)
+var array<Pool> pools = array.new<Pool>()
+var array<Piv> openHi = array.new<Piv>()
+var array<Piv> openLo = array.new<Piv>()
+var array<Mark> sweeps = array.new<Mark>()
+var float lqHiP = na
+var bool lqHiSwept = true
+var float lqLoP = na
+var bool lqLoSwept = true
+bool sweepHigh = false
+bool sweepLow = false
+// 1. 既有等高／等低被掃
+for pl in pools
+    if na(pl.sweptIdx) and bar_index > pl.confirmed
+        if (pl.isHigh and high > pl.level) or (not pl.isHigh and low < pl.level)
+            pl.sweptIdx := bar_index
+// 2. 最近一個轉折被掃（影線過、收盤收回）；每個轉折只算一次
+if not na(lqHiP) and not lqHiSwept and high > lqHiP
+    lqHiSwept := true
+    if close < lqHiP
+        sweepHigh := true
+        sweeps.push(Mark.new(bar_index, high, "掃高", true))
+if not na(lqLoP) and not lqLoSwept and low < lqLoP
+    lqLoSwept := true
+    if close > lqLoP
+        sweepLow := true
+        sweeps.push(Mark.new(bar_index, low, "掃低", false))
+if sweeps.size() > 8
+    sweeps.shift()
+// 3. 已被明顯越過的轉折不能再組成等高／等低
+float lqTol = atrv * liqTolAtr
+if openHi.size() > 0
+    for i = openHi.size() - 1 to 0
+        if high > openHi.get(i).price + lqTol
+            openHi.remove(i)
+if openLo.size() > 0
+    for i = openLo.size() - 1 to 0
+        if low < openLo.get(i).price - lqTol
+            openLo.remove(i)
+// 4. 新確認的轉折：併入相近的組，或與相近的轉折組成新的一組
+for side = 0 to 1
+    bool isH = side == 0
+    if isH ? lqPH : lqPL
+        Piv p = Piv.new(bar_index - liqSwing, isH ? high[liqSwing] : low[liqSwing], isH, 0.0)
+        if isH
+            lqHiP := p.price
+            lqHiSwept := false
+        else
+            lqLoP := p.price
+            lqLoSwept := false
+        bool joined = false
+        if pools.size() > 0
+            for i = pools.size() - 1 to 0
+                Pool pl = pools.get(i)
+                if pl.isHigh == isH and na(pl.sweptIdx) and math.abs(pl.level - p.price) <= lqTol
+                    pl.count := pl.count + 1
+                    pl.level := isH ? math.max(pl.level, p.price) : math.min(pl.level, p.price)
+                    joined := true
+                    break
+        array<Piv> op = isH ? openHi : openLo
+        if not joined and op.size() > 0
+            for i = op.size() - 1 to 0
+                Piv q = op.get(i)
+                if math.abs(q.price - p.price) <= lqTol
+                    pools.push(Pool.new(isH, isH ? math.max(q.price, p.price) : math.min(q.price, p.price), q.idx, 2, bar_index))
+                    op.remove(i)
+                    joined := true
+                    break
+        if not joined
+            op.push(p)
+            if op.size() > 100
+                op.shift()
+if pools.size() > 80
+    int rm = 0
+    for i = 0 to pools.size() - 1
+        if not na(pools.get(i).sweptIdx)
+            rm := i
+            break
+    pools.remove(rm)
+
+// ═══ 溢價折價：最近一段已確認波段（premium_discount.py）═══
+bool pdPH = f_pivHigh(pdSwing)
+bool pdPL = f_pivLow(pdSwing)
+var Piv pdA = na
+var Piv pdB = na
+var bool drUp = false
+var int drStart = na
+var int drEnd = na
+var float drHigh = na
+var float drLow = na
+bool pdChanged = false
+for side = 0 to 1
+    bool isH = side == 0
+    if isH ? pdPH : pdPL
+        Piv p = Piv.new(bar_index - pdSwing, isH ? high[pdSwing] : low[pdSwing], isH, 0.0)
+        if na(pdB)
+            pdB := p
+            pdChanged := true
+        else if pdB.isHigh != isH
+            pdA := pdB
+            pdB := p
+            pdChanged := true
+        else if (isH and p.price > pdB.price) or (not isH and p.price < pdB.price)
+            pdB := p
+            pdChanged := true
+bool drRescan = pdChanged and not na(pdA)
+if drRescan
+    drUp := pdB.isHigh
+    drHigh := drUp ? pdB.price : pdA.price
+    drLow := drUp ? pdA.price : pdB.price
+    drStart := pdA.idx
+    drEnd := pdB.idx
+if drRescan or not na(drHigh)
+    int from = drRescan ? math.max(pdB.idx + 1, bar_index - MAX_LOOK) : bar_index
+    for i = from to bar_index
+        int off = bar_index - i
+        float h = high[off]
+        float l = low[off]
+        if drUp
+            if h > drHigh
+                drHigh := h
+                drEnd := i
+            else if l < drLow
+                drUp := false
+                drStart := drEnd
+                drLow := l
+                drEnd := i
+        else
+            if l < drLow
+                drLow := l
+                drEnd := i
+            else if h > drHigh
+                drUp := true
+                drStart := drEnd
+                drHigh := h
+                drEnd := i
+bool drValid = not na(drHigh) and drHigh > drLow
+float drEq = drValid ? (drHigh + drLow) / 2 : na
+f_retrace(float r) =>
+    drUp ? drHigh - r * (drHigh - drLow) : drLow + r * (drHigh - drLow)
+
+// ═══ 型態：雙頂底、頭肩（patterns.py）═══
+bool ptPH = f_pivHigh(patSwing)
+bool ptPL = f_pivLow(patSwing)
+var array<Piv> pseq = array.new<Piv>()
+var array<Pat> pats = array.new<Pat>()
+array<Pat> newPats = array.new<Pat>()
+for side = 0 to 1
+    bool isH = side == 0
+    if isH ? ptPH : ptPL
+        Piv p = Piv.new(bar_index - patSwing, isH ? high[patSwing] : low[patSwing], isH, atrv[patSwing])
+        bool changed = false
+        if pseq.size() == 0 or pseq.last().isHigh != isH
+            pseq.push(p)
+            changed := true
+        else if (isH and p.price > pseq.last().price) or (not isH and p.price < pseq.last().price)
+            int oldIdx = pseq.last().idx
+            pseq.set(pseq.size() - 1, p)
+            changed := true
+            // 被取代的轉折不再存在，以它結尾的型態一併移除
+            if pats.size() > 0
+                for j = pats.size() - 1 to 0
+                    if pats.get(j).lastIdx == oldIdx
+                        pats.remove(j)
+            if newPats.size() > 0
+                for j = newPats.size() - 1 to 0
+                    if newPats.get(j).lastIdx == oldIdx
+                        newPats.remove(j)
+        if changed
+            if pseq.size() > 12
+                pseq.shift()
+            int n = pseq.size()
+            if n >= 3
+                Piv p1 = pseq.get(n - 3)
+                Piv md = pseq.get(n - 2)
+                Piv p2 = pseq.get(n - 1)
+                float unit = p2.atr
+                if math.abs(p1.price - p2.price) <= unit * patTolAtr and p2.idx - p1.idx >= 5
+                    if p1.isHigh and math.min(p1.price, p2.price) - md.price >= unit * patDepthAtr
+                        newPats.push(f_mkPat("雙頂", false, array.from(p1, md, p2), true, md, md))
+                    else if not p1.isHigh and md.price - math.max(p1.price, p2.price) >= unit * patDepthAtr
+                        newPats.push(f_mkPat("雙底", true, array.from(p1, md, p2), true, md, md))
+            if n >= 5
+                Piv ls = pseq.get(n - 5)
+                Piv n1 = pseq.get(n - 4)
+                Piv hd = pseq.get(n - 3)
+                Piv n2 = pseq.get(n - 2)
+                Piv rs = pseq.get(n - 1)
+                float unit = rs.atr
+                if math.abs(ls.price - rs.price) <= unit * patTolAtr * 1.5
+                    if ls.isHigh
+                        if hd.price - math.max(ls.price, rs.price) >= unit * 0.5 and math.min(ls.price, rs.price) - math.max(n1.price, n2.price) >= unit * patDepthAtr * 0.5
+                            newPats.push(f_mkPat("頭肩頂", false, array.from(ls, n1, hd, n2, rs), false, n1, n2))
+                    else
+                        if math.min(ls.price, rs.price) - hd.price >= unit * 0.5 and math.min(n1.price, n2.price) - math.max(ls.price, rs.price) >= unit * patDepthAtr * 0.5
+                            newPats.push(f_mkPat("頭肩底", true, array.from(ls, n1, hd, n2, rs), false, n1, n2))
+bool patBull = false
+bool patBear = false
+float patBullZone = na
+float patBearZone = na
+// 既有、尚未成立的型態：最後一個轉折後 60 根內收盤突破頸線才算成立
+for pt in pats
+    if na(pt.confIdx) and bar_index <= pt.lastIdx + PAT_WAIT
+        float lv = f_neck(pt, bar_index)
+        if (pt.bull and close > lv) or (not pt.bull and close < lv)
+            pt.confIdx := bar_index
+            if pt.bull
+                patBull := true
+                patBullZone := pt.prices.min()
+            else
+                patBear := true
+                patBearZone := pt.prices.max()
+// 新型態：轉折確認前那幾根若已突破頸線，也算成立（訊號在確認這根才出現）
+for pt in newPats
+    int lastJ = math.min(bar_index, pt.lastIdx + PAT_WAIT)
+    for j = pt.lastIdx + 1 to lastJ
+        float c = close[bar_index - j]
+        float lv = f_neck(pt, j)
+        if (pt.bull and c > lv) or (not pt.bull and c < lv)
+            pt.confIdx := j
+            break
+    if not na(pt.confIdx)
+        if pt.bull
+            patBull := true
+            patBullZone := pt.prices.min()
+        else
+            patBear := true
+            patBearZone := pt.prices.max()
+    pats.push(pt)
+if pats.size() > 40
+    pats.shift()
+
+// ═══ 進出場訊號 ═══
+float minsLeft = isTx ? (sEnd - time_close) / 60000.0 : 1e9
+bool sessOk = not isTx or sessAllow == "日夜盤都做" or (sessAllow == "只做日盤" and isDaySess) or (sessAllow == "只做夜盤" and not isDaySess)
+bool timeOk = sessOk and not sessLastBar and minsLeft >= noNewMins
+bool pdLongOk = not fPD or (drValid and close <= drEq)
+bool pdShortOk = not fPD or (drValid and close >= drEq)
+
+float lZone = na
+string lWhy = ""
+if useOB and obBullTouch and pdLongOk
+    lZone := obBullZone
+    lWhy := "OB回測"
+else if useFVG and fvgBullTouch and pdLongOk
+    lZone := fvgBullZone
+    lWhy := "FVG回測"
+else if usePat and patBull
+    lZone := patBullZone
+    lWhy := "型態成立"
+else if useBrk and msBullBrk and (brkMode == "BOS 與 CHoCH" or msBullChoch)
+    lZone := na(msBullRef) ? low : msBullRef
+    lWhy := msBullChoch ? "CHoCH" : "BOS"
+else if useSweep and sweepLow and pdLongOk
+    lZone := low
+    lWhy := "掃低"
+
+float sZone = na
+string sWhy = ""
+if useOB and obBearTouch and pdShortOk
+    sZone := obBearZone
+    sWhy := "OB回測"
+else if useFVG and fvgBearTouch and pdShortOk
+    sZone := fvgBearZone
+    sWhy := "FVG回測"
+else if usePat and patBear
+    sZone := patBearZone
+    sWhy := "型態成立"
+else if useBrk and msBearBrk and (brkMode == "BOS 與 CHoCH" or msBearChoch)
+    sZone := na(msBearRef) ? high : msBearRef
+    sWhy := msBearChoch ? "CHoCH" : "BOS"
+else if useSweep and sweepHigh and pdShortOk
+    sZone := high
+    sWhy := "掃高"
+
+float lStop = stopMode == "ATR 倍數" ? close - stopAtr * atrv : math.min(lZone, low) - stopBuf * atrv
+float sStop = stopMode == "ATR 倍數" ? close + stopAtr * atrv : math.max(sZone, high) + stopBuf * atrv
+float lRisk = close - lStop
+float sRisk = sStop - close
+bool longSig = lWhy != "" and timeOk and (not fTrend or msTrend == 1) and (not fVwap or close > vwapV) and lRisk > 0 and lRisk <= maxRiskAtr * atrv
+bool shortSig = sWhy != "" and timeOk and (not fTrend or msTrend == -1) and (not fVwap or close < vwapV) and sRisk > 0 and sRisk <= maxRiskAtr * atrv
+if longSig and shortSig
+    longSig := false
+    shortSig := false
+float lTp = rr > 0 ? close + rr * lRisk : na
+float sTp = rr > 0 ? close - rr * sRisk : na
+
+plotshape(longSig, "做多訊號", shape.triangleup, location.belowbar, C_BULL, size = size.small)
+plotshape(shortSig, "做空訊號", shape.triangledown, location.abovebar, C_BEAR, size = size.small)
+
+// ═══ 連續圖形：VWAP、開盤區間、前一盤高低（用 plot，每一盤都畫）═══
+plot(vwOn ? vwapV : na, "VWAP", newSess ? na : C_VWAP, 2)
+plot(vwOn and vwBand1 > 0 ? vwapV + vwBand1 * vwapSd : na, "VWAP +內通道", newSess ? na : color.new(C_VWAP, 50))
+plot(vwOn and vwBand1 > 0 ? vwapV - vwBand1 * vwapSd : na, "VWAP -內通道", newSess ? na : color.new(C_VWAP, 50))
+plot(vwOn and vwBand2 > 0 ? vwapV + vwBand2 * vwapSd : na, "VWAP +外通道", newSess ? na : color.new(C_VWAP, 70))
+plot(vwOn and vwBand2 > 0 ? vwapV - vwBand2 * vwapSd : na, "VWAP -外通道", newSess ? na : color.new(C_VWAP, 70))
+pOrH = plot(vwOn and orMinutes > 0 and orDone ? orHi : na, "開盤區間高", color.new(C_SW, 40), style = plot.style_linebr)
+pOrL = plot(vwOn and orMinutes > 0 and orDone ? orLo : na, "開盤區間低", color.new(C_SW, 40), style = plot.style_linebr)
+fill(pOrH, pOrL, color.new(C_SW, 92), "開盤區間")
+plot(liqOn and liqShowSess ? prevHi : na, "前盤高", newSess ? na : color.new(C_SESS, 40), style = plot.style_linebr)
+plot(liqOn and liqShowSess ? prevLo : na, "前盤低", newSess ? na : color.new(C_SESS, 40), style = plot.style_linebr)
+
+// ═══ 圖層繪製：只在最後一根重畫（與看盤程式相同，呈現「目前」的狀態）═══
+if barstate.islast
+    for b in box.all
+        b.delete()
+    for l in line.all
+        l.delete()
+    for lb in label.all
+        lb.delete()
+    for pl in polyline.all
+        pl.delete()
+    int xR = bar_index + extendBars
+
+    // ── 支撐壓力（sr_zones.py）──
+    if srOn
+        int n = math.min(srLookback, bar_index + 1)
+        if n >= srSwing * 2 + 2
+            array<float> pp = array.new<float>()
+            array<int> pi = array.new<int>()
+            for w = srSwing to n - srSwing - 1
+                int off = n - 1 - w
+                float h = high[off]
+                float l = low[off]
+                bool isH = true
+                bool isL = true
+                for j = 1 to srSwing
+                    if h <= high[off + j]
+                        isH := false
+                    if l >= low[off + j]
+                        isL := false
+                    if h < high[off - j]
+                        isH := false
+                    if l > low[off - j]
+                        isL := false
+                if isH
+                    pp.push(h)
+                    pi.push(bar_index - off)
+                if isL
+                    pp.push(l)
+                    pi.push(bar_index - off)
+            float tol = atrv * srTolAtr
+            array<Zone> zs = array.new<Zone>()
+            if pp.size() > 0
+                array<int> ord = pp.sort_indices(order.ascending)
+                float cSum = 0.0
+                int cN = 0
+                float cMax = na
+                float cMin = na
+                int cFirst = na
+                for k = 0 to ord.size()
+                    bool flush = k == ord.size()
+                    float pr = na
+                    if not flush
+                        pr := pp.get(ord.get(k))
+                    if not flush and cN > 0
+                        if math.abs(pr - cSum / cN) > tol
+                            flush := true
+                    if flush and cN > 0
+                        if cN >= srMinTouches
+                            float pad = math.max(0.0, tol / 2 - (cMax - cMin) / 2)
+                            zs.push(Zone.new(cMax + pad, cMin - pad, cN, cFirst))
+                        cSum := 0.0
+                        cN := 0
+                        cMax := na
+                        cMin := na
+                        cFirst := na
+                    if k < ord.size()
+                        int ix = pi.get(ord.get(k))
+                        cSum += pr
+                        cN += 1
+                        cMax := na(cMax) ? pr : math.max(cMax, pr)
+                        cMin := na(cMin) ? pr : math.min(cMin, pr)
+                        cFirst := na(cFirst) ? ix : math.min(cFirst, ix)
+            // 依下緣排序後合併重疊的區間
+            array<Zone> mz = array.new<Zone>()
+            if zs.size() > 0
+                array<float> bots = array.new<float>()
+                for z in zs
+                    bots.push(z.bottom)
+                array<int> ord2 = bots.sort_indices(order.ascending)
+                for k in ord2
+                    Zone z = zs.get(k)
+                    if mz.size() > 0 and z.bottom <= mz.last().top
+                        Zone m = mz.last()
+                        m.top := math.max(m.top, z.top)
+                        m.touches := m.touches + z.touches
+                        m.firstIdx := math.min(m.firstIdx, z.firstIdx)
+                    else
+                        mz.push(Zone.new(z.top, z.bottom, z.touches, z.firstIdx))
+            // 觸及次數多的優先，同次數取離現價近的
+            if mz.size() > 0
+                array<float> keys = array.new<float>()
+                for z in mz
+                    keys.push(z.touches * 1e9 - math.abs((z.top + z.bottom) / 2 - close))
+                array<int> ord3 = keys.sort_indices(order.descending)
+                for k = 0 to math.min(srMaxZones, ord3.size()) - 1
+                    Zone z = mz.get(ord3.get(k))
+                    bool res = (z.top + z.bottom) / 2 > close
+                    color c = res ? C_RES : C_SUP
+                    box.new(z.firstIdx, z.top, xR, z.bottom, border_color = color.new(c, 45), bgcolor = color.new(c, 93), text = (res ? "壓力 ×" : "支撐 ×") + str.tostring(z.touches), text_color = c, text_size = size.small, text_halign = text.align_right, text_valign = text.align_center)
+
+    // ── 斐波那契（fibonacci.py）──
+    if fibOn
+        int n = math.min(fibLookback, bar_index + 1)
+        if n >= 3
+            int hiI = na
+            int loI = na
+            float hiP = na
+            float loP = na
+            for off = n - 1 to 0
+                if na(hiP) or high[off] > hiP
+                    hiP := high[off]
+                    hiI := bar_index - off
+                if na(loP) or low[off] < loP
+                    loP := low[off]
+                    loI := bar_index - off
+            float span = hiP - loP
+            if hiI != loI and span > 0
+                bool up = loI < hiI
+                int st = up ? loI : hiI
+                line.new(st, up ? loP : hiP, up ? hiI : loI, up ? hiP : loP, color = color.new(C_FIB, 55), style = line.style_dashed)
+                array<float> ratios = array.from(0.0, 0.236, 0.382, 0.5, 0.618, 0.786, 1.0)
+                if fibExt
+                    ratios.push(1.272)
+                    ratios.push(1.618)
+                for r in ratios
+                    float price = up ? hiP - r * span : loP + r * span
+                    bool key = r == 0.5 or r == 0.618
+                    color c = key ? C_FIBKEY : C_FIB
+                    line.new(st, price, xR, price, color = color.new(c, key ? 10 : 45), style = r > 1 ? line.style_dashed : line.style_solid)
+                    f_tag(xR, price, str.tostring(r) + "  " + f_px(price), c)
+
+    // ── 溢價折價、OTE ──
+    if pdOn and drValid
+        float eq = (drHigh + drLow) / 2
+        if pdShowPd
+            box.new(drStart, drHigh, xR, eq, border_color = C_NONE, bgcolor = color.new(C_BEAR, 95), text = "溢價區", text_color = C_BEAR_TX, text_size = size.small, text_halign = text.align_left, text_valign = text.align_top)
+            box.new(drStart, eq, xR, drLow, border_color = C_NONE, bgcolor = color.new(C_BULL, 95), text = "折價區", text_color = C_BULL_TX, text_size = size.small, text_halign = text.align_left, text_valign = text.align_bottom)
+            line.new(drStart, eq, xR, eq, color = color.new(#c8c8d2, 40), style = line.style_dashed)
+            f_tag(xR, eq, "EQ " + f_px(eq), #c8c8d2)
+        if pdShowOte
+            float a = f_retrace(0.618)
+            float b = f_retrace(0.786)
+            box.new(drEnd, math.max(a, b), xR, math.min(a, b), border_color = color.new(C_FIBKEY, 30), bgcolor = color.new(C_FIBKEY, 90), text = drUp ? "OTE 多（回落買區）" : "OTE 空（反彈賣區）", text_color = C_FIBKEY, text_size = size.small, text_halign = text.align_right)
+            float sweet = f_retrace(0.705)
+            line.new(drEnd, sweet, xR, sweet, color = color.new(C_FIBKEY, 10), style = line.style_dashed)
+            f_tag(xR, sweet, "0.705  " + f_px(sweet), C_FIBKEY)
+
+    // ── 訂單塊與破壞塊 ──
+    if obOn and obs.size() > 0
+        for side = 0 to 1
+            bool bull = side == 0
+            color c = bull ? C_BULL : C_BEAR
+            color tc = bull ? C_BULL_TX : C_BEAR_TX
+            int shown = 0
+            for i = obs.size() - 1 to 0
+                OB ob = obs.get(i)
+                bool broken = not na(ob.brokenIdx)
+                if ob.bull == bull and (obShowBroken or not broken) and shown < obMaxEach
+                    shown += 1
+                    string name = (bull ? "多方OB" : "空方OB") + (ob.fvg ? "+FVG" : "") + (ob.touched and not broken ? "（已測試）" : "")
+                    box.new(ob.idx, ob.top, broken ? ob.brokenIdx : xR, ob.bottom, border_color = color.new(c, broken ? 75 : 25), bgcolor = color.new(c, broken ? 95 : 86), border_style = broken ? line.style_dashed : line.style_solid, text = name, text_color = tc, text_size = size.small, text_halign = text.align_right, text_valign = text.align_top)
+            if obShowBreaker
+                int bShown = 0
+                for i = obs.size() - 1 to 0
+                    OB ob = obs.get(i)
+                    if ob.bull == bull and not na(ob.brokenIdx) and na(ob.deadIdx) and bShown < math.min(obMaxEach, 2)
+                        bShown += 1
+                        // 多方 OB 被跌破 → 空方破壞塊（壓力）
+                        color bc = bull ? C_BEAR : C_BULL
+                        box.new(ob.brokenIdx, ob.top, xR, ob.bottom, border_color = color.new(bc, 40), bgcolor = color.new(bc, 94), border_style = line.style_dashed, text = bull ? "破壞塊 壓力" : "破壞塊 支撐", text_color = bull ? C_BEAR_TX : C_BULL_TX, text_size = size.small, text_halign = text.align_right, text_valign = text.align_top)
+
+    // ── FVG / IFVG ──
+    if fvgOn and gaps.size() > 0
+        for side = 0 to 1
+            bool bull = side == 0
+            color c = bull ? C_FVG_BULL : C_FVG_BEAR
+            int shown = 0
+            int iShown = 0
+            for i = gaps.size() - 1 to 0
+                Gap g = gaps.get(i)
+                if g.bull == bull and na(g.invIdx) and shown < fvgMaxEach
+                    shown += 1
+                    float top = bull ? g.remaining : g.top
+                    float bot = bull ? g.bottom : g.remaining
+                    bool partial = (top - bot) < (g.top - g.bottom) - 1e-9
+                    box.new(g.idx - 1, top, xR, bot, border_color = color.new(c, 45), bgcolor = color.new(c, 88), text = (bull ? "多方FVG" : "空方FVG") + (partial ? "（部分回補）" : ""), text_color = c, text_size = size.small, text_halign = text.align_right, text_valign = text.align_center)
+                    if fvgShowCe
+                        float ce = (g.top + g.bottom) / 2
+                        line.new(g.idx - 1, ce, xR, ce, color = color.new(#c8c8d2, 55), style = line.style_dashed)
+                if fvgShowIfvg and g.bull == bull and not na(g.invIdx) and iShown < fvgMaxEach
+                    iShown += 1
+                    color ic = bull ? C_FVG_BEAR : C_FVG_BULL
+                    box.new(g.invIdx, g.top, xR, g.bottom, border_color = color.new(ic, 30), bgcolor = color.new(ic, 95), border_style = line.style_dotted, text = bull ? "IFVG 壓力" : "IFVG 支撐", text_color = ic, text_size = size.small, text_halign = text.align_right, text_valign = text.align_center)
+
+    // ── 流動性 ──
+    if liqOn
+        if pools.size() > 0
+            for side = 0 to 1
+                bool isH = side == 0
+                int live = 0
+                int taken = 0
+                for i = pools.size() - 1 to 0
+                    Pool pl = pools.get(i)
+                    if pl.isHigh == isH
+                        if na(pl.sweptIdx) and live < liqMaxLevels
+                            live += 1
+                            line.new(pl.firstIdx, pl.level, xR, pl.level, color = color.new(C_LIQ, 10), style = line.style_dashed)
+                            f_tag(xR, pl.level, (isH ? "等高 EQH ×" : "等低 EQL ×") + str.tostring(pl.count), C_LIQ)
+                        else if not na(pl.sweptIdx) and taken < 2
+                            taken += 1
+                            line.new(pl.firstIdx, pl.level, pl.sweptIdx, pl.level, color = color.new(#8c78aa, 50), style = line.style_dashed)
+                            label.new(pl.sweptIdx, pl.level, "已掃" + (isH ? "EQH" : "EQL"), color = C_NONE, style = label.style_label_left, textcolor = #8c78aa, size = size.tiny)
+        if liqShowSweeps
+            for s in sweeps
+                label.new(s.idx, s.price, s.txt, color = C_NONE, style = s.above ? label.style_label_down : label.style_label_up, textcolor = C_LIQ, size = size.small)
+        if liqShowSess and not na(prevHi)
+            f_tag(xR, prevHi, "前盤高 " + f_px(prevHi), C_SESS)
+            f_tag(xR, prevLo, "前盤低 " + f_px(prevLo), C_SESS)
+
+    // ── 市場結構 ──
+    if msOn
+        int nb = msBreaks.size()
+        if nb > 0
+            int first = math.max(0, nb - msMaxEvents)
+            for i = first to nb - 1
+                Brk b = msBreaks.get(i)
+                color c = b.bull ? (b.choch ? #ff5c63 : #ff7a7f) : (b.choch ? #2fd17a : #4fd18b)
+                line.new(b.swIdx, b.price, b.idx, b.price, color = c, width = b.choch ? 2 : 1, style = b.choch ? line.style_solid : line.style_dashed)
+                label.new(int(math.round((b.swIdx + b.idx) / 2)), b.price, b.choch ? "CHoCH" : "BOS", color = C_NONE, style = b.bull ? label.style_label_down : label.style_label_up, textcolor = c, size = size.small)
+            if msShowSwings
+                int fromIdx = msBreaks.get(first).swIdx
+                for m in msMarks
+                    if m.idx >= fromIdx
+                        label.new(m.idx, m.price, m.txt, color = C_NONE, style = m.above ? label.style_label_down : label.style_label_up, textcolor = C_SW, size = size.tiny)
+        if msTrend != 0
+            label.new(bar_index, msTrend == 1 ? high : low, msTrend == 1 ? "結構：多" : "結構：空", color = C_NONE, style = msTrend == 1 ? label.style_label_down : label.style_label_up, textcolor = msTrend == 1 ? #ff7a7f : #4fd18b, size = size.normal)
+
+    // ── 型態：同一段走勢只留一個（越新越優先，同時結束頭肩優先）──
+    if patOn and pats.size() > 0
+        array<float> keys = array.new<float>()
+        for pt in pats
+            keys.push(pt.lastIdx * 10.0 + pt.idxs.size())
+        array<int> ord = keys.sort_indices(order.descending)
+        array<Pat> kept = array.new<Pat>()
+        for k in ord
+            Pat pt = pats.get(k)
+            int a = pt.idxs.first()
+            int b = pt.idxs.last()
+            bool ok = true
+            for q in kept
+                if not (b < q.idxs.first() or a > q.idxs.last())
+                    ok := false
+                    break
+            if ok
+                kept.push(pt)
+        for k = 0 to math.min(patMax, kept.size()) - 1
+            Pat pt = kept.get(k)
+            bool done = not na(pt.confIdx)
+            color c = pt.bull ? #ff7a7f : #4fd18b
+            array<chart.point> pts = array.new<chart.point>()
+            for j = 0 to pt.idxs.size() - 1
+                pts.push(chart.point.from_index(pt.idxs.get(j), pt.prices.get(j)))
+            polyline.new(pts, line_color = c, line_style = done ? line.style_solid : line.style_dashed, line_width = 2)
+            int endI = done ? pt.confIdx : math.min(bar_index, pt.lastIdx + 20)
+            int nStart = pt.flatNeck ? pt.idxs.first() : pt.n1Idx
+            line.new(nStart, f_neck(pt, nStart), endI, f_neck(pt, endI), color = c, style = line.style_dashed)
+            label.new(pt.lastIdx, pt.bull ? pt.prices.min() : pt.prices.max(), pt.name + (done ? "成立" : "成形中"), color = C_NONE, style = pt.bull ? label.style_label_up : label.style_label_down, textcolor = c, size = size.small)
+
+// ═══ 下單（只在策略版）═══
+// 訊號在 K 棒收盤成立，以收盤價成交（process_orders_on_close）；停損停利從下一根開始生效。
+if exitChoch and strategy.position_size > 0 and msBearBrk and msBearChoch
+    strategy.close("多", comment = "反向CHoCH")
+if exitChoch and strategy.position_size < 0 and msBullBrk and msBullChoch
+    strategy.close("空", comment = "反向CHoCH")
+if flatEnd and sessLastBar
+    strategy.close_all(comment = "收盤平倉")
+if longSig and strategy.position_size <= 0
+    strategy.entry("多", strategy.long, comment = "多 " + lWhy)
+    strategy.exit("多出", "多", stop = lStop, limit = lTp, comment_loss = "停損", comment_profit = "停利")
+if shortSig and strategy.position_size >= 0
+    strategy.entry("空", strategy.short, comment = "空 " + sWhy)
+    strategy.exit("空出", "空", stop = sStop, limit = sTp, comment_loss = "停損", comment_profit = "停利")
