@@ -213,6 +213,12 @@ class Broadcaster:
 
 
 MAX_BODY = 64 * 1024
+NO_REMOTE_PAGE = (
+    "<!doctype html><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'>"
+    "<title>未開放</title><body style='background:#0e1116;color:#d6dde6;font:16px/1.6 system-ui;padding:24px'>"
+    "<h2>看盤程式目前沒有開放手機連線</h2><p>電腦上執行的是桌面模式（沒有密碼），只能在那台電腦上看。"
+    "要用手機看，請在電腦上改用 <code>TXChart.exe serve</code> 啟動並設定密碼。</p></body>"
+).encode()
 
 
 def make_handler(
@@ -264,9 +270,14 @@ def make_handler(
 
         def _gate(self, path: str) -> bool:
             """未登入時擋下：API 回 401，頁面導向登入頁。回傳 True 表示已處理（被擋）。"""
-            if path in PUBLIC_PATHS or not auth.enabled or is_direct_local(self.client_address[0], self.headers):
-                return False
-            if auth.check_cookie(self.headers.get("Cookie")):
+            if is_direct_local(self.client_address[0], self.headers):
+                return False  # 這台電腦自己開的視窗
+            if not auth.enabled:
+                # 沒設密碼（雙擊 exe 的桌面模式）：只給本機看。經由 Cloudflare Tunnel 等轉送進來的一律拒絕，
+                # 連登入頁、圖示都不給，避免通道指到桌面模式時變成任何人都能看
+                self._html(NO_REMOTE_PAGE, HTTPStatus.FORBIDDEN)
+                return True
+            if path in PUBLIC_PATHS or auth.check_cookie(self.headers.get("Cookie")):
                 return False
             if path.startswith("/api/"):
                 self._json({"error": "請先登入"}, HTTPStatus.UNAUTHORIZED)
@@ -293,10 +304,10 @@ def make_handler(
             url = urlparse(self.path)
             if url.path == "/healthz":
                 return self._json({"ok": True})
-            if url.path == "/login":
-                return self._html(login_page()) if auth.enabled else self._redirect("/")
             if self._gate(url.path):
                 return
+            if url.path == "/login":
+                return self._html(login_page()) if auth.enabled else self._redirect("/")
             if url.path == "/api/bars":
                 try:
                     tf = int(parse_qs(url.query).get("tf", ["5"])[0])
@@ -326,7 +337,7 @@ def make_handler(
 
         def do_POST(self):  # noqa: N802
             url = urlparse(self.path)
-            if url.path == "/login":
+            if url.path == "/login" and auth.enabled:
                 return self._login()
             if self._gate(url.path):
                 return

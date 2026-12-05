@@ -93,12 +93,17 @@ def test_secure_cookie_behind_https_proxy(server):
     assert "Secure" in headers["Set-Cookie"]
 
 
-def test_no_password_means_open_like_desktop(tmp_path):
+def test_no_password_desktop_mode_is_local_only(tmp_path):
+    """雙擊 exe 的桌面模式沒有密碼：本機可看，經通道轉送進來的一律 403（連登入頁、圖示都不給）。"""
     s = ChartServer(Source(), port=0, settings=SettingsStore(tmp_path / "s.json"))
     s.start()
     try:
-        assert call(s.url + "api/bars?tf=5")[0] == 200
-        assert call(s.url + "login")[0] == 303
+        with urllib.request.urlopen(s.url + "api/bars?tf=5") as r:
+            assert r.status == 200
+        for path in ("", "api/bars?tf=5", "api/stream", "login", "icons/icon-192.png", "index.html"):
+            assert call(s.url + path)[0] == 403, path
+            assert call(s.url + path, headers={"Cf-Connecting-Ip": "198.51.100.7"})[0] == 403, path
+        assert call(s.url + "login", b"password=x")[0] == 403
     finally:
         s.stop()
 

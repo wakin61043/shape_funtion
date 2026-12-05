@@ -69,6 +69,10 @@ Windows 防火牆若跳出詢問，用 Cloudflare Tunnel 的話可以按取消�
    - Service URL：`http://localhost:8765`
 5. 手機打開 `https://tx.你的網域`，輸入密碼。
 
+通道只會連到有密碼的 `serve` 模式。如果電腦上跑的是雙擊開啟的桌面模式（沒有密碼），手機會看到「沒有開放手機連線」，
+不會被看到任何內容。想再多一層保護，可以在 Cloudflare 後台 **Zero Trust → Access → Applications** 替這個網址加上
+email 一次性驗證碼（免費），這樣陌生人連登入頁都看不到。
+
 （不用網域的 trycloudflare 快速通道不能用：網址每次都變，而且不支援即時推送，K 棒不會跳。）
 
 **2b. 手機連線：Tailscale（沒有網域時）**
