@@ -256,6 +256,10 @@ f_mkPat(string name, bool bull, array<Piv> pts, bool flat, Piv n1, Piv n2) =>
 f_px(float p) =>
     str.tostring(p, "#,##0")
 
+// 畫圖的 x 座標不能離目前這根超過 10000 根（TradingView 限制），太舊的端點收到可畫範圍內
+f_x(int x) =>
+    math.max(x, bar_index - 9000)
+
 f_tag(int x, float y, string txt, color c) =>
     label.new(x, y, txt, xloc = xloc.bar_index, color = C_NONE, style = label.style_label_left, textcolor = c, size = size.small)
 
@@ -968,7 +972,7 @@ if drawNow
                     Zone z = mz.get(ord3.get(k))
                     bool res = (z.top + z.bottom) / 2 > close
                     color c = res ? C_RES : C_SUP
-                    box.new(z.firstIdx, z.top, xR, z.bottom, border_color = color.new(c, 45), bgcolor = color.new(c, 93), text = (res ? "壓力 ×" : "支撐 ×") + str.tostring(z.touches), text_color = c, text_size = size.small, text_halign = text.align_right, text_valign = text.align_center)
+                    box.new(f_x(z.firstIdx), z.top, xR, z.bottom, border_color = color.new(c, 45), bgcolor = color.new(c, 93), text = (res ? "壓力 ×" : "支撐 ×") + str.tostring(z.touches), text_color = c, text_size = size.small, text_halign = text.align_right, text_valign = text.align_center)
 
     // ── 斐波那契（fibonacci.py）──
     if fibOn
@@ -989,7 +993,7 @@ if drawNow
             if hiI != loI and span > 0
                 bool up = loI < hiI
                 int st = up ? loI : hiI
-                line.new(st, up ? loP : hiP, up ? hiI : loI, up ? hiP : loP, color = color.new(C_FIB, 55), style = line.style_dashed)
+                line.new(f_x(st), up ? loP : hiP, f_x(up ? hiI : loI), up ? hiP : loP, color = color.new(C_FIB, 55), style = line.style_dashed)
                 array<float> ratios = array.from(0.0, 0.236, 0.382, 0.5, 0.618, 0.786, 1.0)
                 if fibExt
                     ratios.push(1.272)
@@ -998,23 +1002,23 @@ if drawNow
                     float price = up ? hiP - r * span : loP + r * span
                     bool key = r == 0.5 or r == 0.618
                     color c = key ? C_FIBKEY : C_FIB
-                    line.new(st, price, xR, price, color = color.new(c, key ? 10 : 45), style = r > 1 ? line.style_dashed : line.style_solid)
+                    line.new(f_x(st), price, xR, price, color = color.new(c, key ? 10 : 45), style = r > 1 ? line.style_dashed : line.style_solid)
                     f_tag(xR, price, str.tostring(r) + "  " + f_px(price), c)
 
     // ── 溢價折價、OTE ──
     if pdOn and drValid
         float eq = (drHigh + drLow) / 2
         if pdShowPd
-            box.new(drStart, drHigh, xR, eq, border_color = C_NONE, bgcolor = color.new(C_BEAR, 95), text = "溢價區", text_color = C_BEAR_TX, text_size = size.small, text_halign = text.align_left, text_valign = text.align_top)
-            box.new(drStart, eq, xR, drLow, border_color = C_NONE, bgcolor = color.new(C_BULL, 95), text = "折價區", text_color = C_BULL_TX, text_size = size.small, text_halign = text.align_left, text_valign = text.align_bottom)
-            line.new(drStart, eq, xR, eq, color = color.new(#c8c8d2, 40), style = line.style_dashed)
+            box.new(f_x(drStart), drHigh, xR, eq, border_color = C_NONE, bgcolor = color.new(C_BEAR, 95), text = "溢價區", text_color = C_BEAR_TX, text_size = size.small, text_halign = text.align_left, text_valign = text.align_top)
+            box.new(f_x(drStart), eq, xR, drLow, border_color = C_NONE, bgcolor = color.new(C_BULL, 95), text = "折價區", text_color = C_BULL_TX, text_size = size.small, text_halign = text.align_left, text_valign = text.align_bottom)
+            line.new(f_x(drStart), eq, xR, eq, color = color.new(#c8c8d2, 40), style = line.style_dashed)
             f_tag(xR, eq, "EQ " + f_px(eq), #c8c8d2)
         if pdShowOte
             float a = f_retrace(0.618)
             float b = f_retrace(0.786)
-            box.new(drEnd, math.max(a, b), xR, math.min(a, b), border_color = color.new(C_FIBKEY, 30), bgcolor = color.new(C_FIBKEY, 90), text = drUp ? "OTE 多（回落買區）" : "OTE 空（反彈賣區）", text_color = C_FIBKEY, text_size = size.small, text_halign = text.align_right)
+            box.new(f_x(drEnd), math.max(a, b), xR, math.min(a, b), border_color = color.new(C_FIBKEY, 30), bgcolor = color.new(C_FIBKEY, 90), text = drUp ? "OTE 多（回落買區）" : "OTE 空（反彈賣區）", text_color = C_FIBKEY, text_size = size.small, text_halign = text.align_right)
             float sweet = f_retrace(0.705)
-            line.new(drEnd, sweet, xR, sweet, color = color.new(C_FIBKEY, 10), style = line.style_dashed)
+            line.new(f_x(drEnd), sweet, xR, sweet, color = color.new(C_FIBKEY, 10), style = line.style_dashed)
             f_tag(xR, sweet, "0.705  " + f_px(sweet), C_FIBKEY)
 
     // ── 訂單塊與破壞塊 ──
@@ -1030,7 +1034,7 @@ if drawNow
                 if ob.bull == bull and (obShowBroken or not broken) and shown < obMaxEach
                     shown += 1
                     string name = (bull ? "多方OB" : "空方OB") + (ob.fvg ? "+FVG" : "") + (ob.touched and not broken ? "（已測試）" : "")
-                    box.new(ob.idx, ob.top, broken ? ob.brokenIdx : xR, ob.bottom, border_color = color.new(c, broken ? 75 : 25), bgcolor = color.new(c, broken ? 95 : 86), border_style = broken ? line.style_dashed : line.style_solid, text = name, text_color = tc, text_size = size.small, text_halign = text.align_right, text_valign = text.align_top)
+                    box.new(f_x(ob.idx), ob.top, f_x(broken ? ob.brokenIdx : xR), ob.bottom, border_color = color.new(c, broken ? 75 : 25), bgcolor = color.new(c, broken ? 95 : 86), border_style = broken ? line.style_dashed : line.style_solid, text = name, text_color = tc, text_size = size.small, text_halign = text.align_right, text_valign = text.align_top)
             if obShowBreaker
                 int bShown = 0
                 for i = obs.size() - 1 to 0
@@ -1039,7 +1043,7 @@ if drawNow
                         bShown += 1
                         // 多方 OB 被跌破 → 空方破壞塊（壓力）
                         color bc = bull ? C_BEAR : C_BULL
-                        box.new(ob.brokenIdx, ob.top, xR, ob.bottom, border_color = color.new(bc, 40), bgcolor = color.new(bc, 94), border_style = line.style_dashed, text = bull ? "破壞塊 壓力" : "破壞塊 支撐", text_color = bull ? C_BEAR_TX : C_BULL_TX, text_size = size.small, text_halign = text.align_right, text_valign = text.align_top)
+                        box.new(f_x(ob.brokenIdx), ob.top, xR, ob.bottom, border_color = color.new(bc, 40), bgcolor = color.new(bc, 94), border_style = line.style_dashed, text = bull ? "破壞塊 壓力" : "破壞塊 支撐", text_color = bull ? C_BEAR_TX : C_BULL_TX, text_size = size.small, text_halign = text.align_right, text_valign = text.align_top)
 
     // ── FVG / IFVG ──
     if fvgOn and gaps.size() > 0
@@ -1055,14 +1059,14 @@ if drawNow
                     float top = bull ? g.remaining : g.top
                     float bot = bull ? g.bottom : g.remaining
                     bool partial = (top - bot) < (g.top - g.bottom) - 1e-9
-                    box.new(g.idx - 1, top, xR, bot, border_color = color.new(c, 45), bgcolor = color.new(c, 88), text = (bull ? "多方FVG" : "空方FVG") + (partial ? "（部分回補）" : ""), text_color = c, text_size = size.small, text_halign = text.align_right, text_valign = text.align_center)
+                    box.new(f_x(g.idx - 1), top, xR, bot, border_color = color.new(c, 45), bgcolor = color.new(c, 88), text = (bull ? "多方FVG" : "空方FVG") + (partial ? "（部分回補）" : ""), text_color = c, text_size = size.small, text_halign = text.align_right, text_valign = text.align_center)
                     if fvgShowCe
                         float ce = (g.top + g.bottom) / 2
-                        line.new(g.idx - 1, ce, xR, ce, color = color.new(#c8c8d2, 55), style = line.style_dashed)
+                        line.new(f_x(g.idx - 1), ce, xR, ce, color = color.new(#c8c8d2, 55), style = line.style_dashed)
                 if fvgShowIfvg and g.bull == bull and not na(g.invIdx) and iShown < fvgMaxEach
                     iShown += 1
                     color ic = bull ? C_FVG_BEAR : C_FVG_BULL
-                    box.new(g.invIdx, g.top, xR, g.bottom, border_color = color.new(ic, 30), bgcolor = color.new(ic, 95), border_style = line.style_dotted, text = bull ? "IFVG 壓力" : "IFVG 支撐", text_color = ic, text_size = size.small, text_halign = text.align_right, text_valign = text.align_center)
+                    box.new(f_x(g.invIdx), g.top, xR, g.bottom, border_color = color.new(ic, 30), bgcolor = color.new(ic, 95), border_style = line.style_dotted, text = bull ? "IFVG 壓力" : "IFVG 支撐", text_color = ic, text_size = size.small, text_halign = text.align_right, text_valign = text.align_center)
 
     // ── 流動性 ──
     if liqOn
@@ -1076,15 +1080,15 @@ if drawNow
                     if pl.isHigh == isH
                         if na(pl.sweptIdx) and live < liqMaxLevels
                             live += 1
-                            line.new(pl.firstIdx, pl.level, xR, pl.level, color = color.new(C_LIQ, 10), style = line.style_dashed)
+                            line.new(f_x(pl.firstIdx), pl.level, xR, pl.level, color = color.new(C_LIQ, 10), style = line.style_dashed)
                             f_tag(xR, pl.level, (isH ? "等高 EQH ×" : "等低 EQL ×") + str.tostring(pl.count), C_LIQ)
                         else if not na(pl.sweptIdx) and taken < 2
                             taken += 1
-                            line.new(pl.firstIdx, pl.level, pl.sweptIdx, pl.level, color = color.new(#8c78aa, 50), style = line.style_dashed)
-                            label.new(pl.sweptIdx, pl.level, "已掃" + (isH ? "EQH" : "EQL"), color = C_NONE, style = label.style_label_left, textcolor = #8c78aa, size = size.tiny)
+                            line.new(f_x(pl.firstIdx), pl.level, f_x(pl.sweptIdx), pl.level, color = color.new(#8c78aa, 50), style = line.style_dashed)
+                            label.new(f_x(pl.sweptIdx), pl.level, "已掃" + (isH ? "EQH" : "EQL"), color = C_NONE, style = label.style_label_left, textcolor = #8c78aa, size = size.tiny)
         if liqShowSweeps
             for s in sweeps
-                label.new(s.idx, s.price, s.txt, color = C_NONE, style = s.above ? label.style_label_down : label.style_label_up, textcolor = C_LIQ, size = size.small)
+                label.new(f_x(s.idx), s.price, s.txt, color = C_NONE, style = s.above ? label.style_label_down : label.style_label_up, textcolor = C_LIQ, size = size.small)
         if liqShowSess and not na(prevHi)
             f_tag(xR, prevHi, "前盤高 " + f_px(prevHi), C_SESS)
             f_tag(xR, prevLo, "前盤低 " + f_px(prevLo), C_SESS)
@@ -1097,13 +1101,13 @@ if drawNow
             for i = first to nb - 1
                 Brk b = msBreaks.get(i)
                 color c = b.bull ? (b.choch ? #ff5c63 : #ff7a7f) : (b.choch ? #2fd17a : #4fd18b)
-                line.new(b.swIdx, b.price, b.idx, b.price, color = c, width = b.choch ? 2 : 1, style = b.choch ? line.style_solid : line.style_dashed)
-                label.new(int(math.round((b.swIdx + b.idx) / 2)), b.price, b.choch ? "CHoCH" : "BOS", color = C_NONE, style = b.bull ? label.style_label_down : label.style_label_up, textcolor = c, size = size.small)
+                line.new(f_x(b.swIdx), b.price, f_x(b.idx), b.price, color = c, width = b.choch ? 2 : 1, style = b.choch ? line.style_solid : line.style_dashed)
+                label.new(f_x(int(math.round((b.swIdx + b.idx) / 2))), b.price, b.choch ? "CHoCH" : "BOS", color = C_NONE, style = b.bull ? label.style_label_down : label.style_label_up, textcolor = c, size = size.small)
             if msShowSwings
                 int fromIdx = msBreaks.get(first).swIdx
                 for m in msMarks
                     if m.idx >= fromIdx
-                        label.new(m.idx, m.price, m.txt, color = C_NONE, style = m.above ? label.style_label_down : label.style_label_up, textcolor = C_SW, size = size.tiny)
+                        label.new(f_x(m.idx), m.price, m.txt, color = C_NONE, style = m.above ? label.style_label_down : label.style_label_up, textcolor = C_SW, size = size.tiny)
         if msTrend != 0
             label.new(bar_index, msTrend == 1 ? high : low, msTrend == 1 ? "結構：多" : "結構：空", color = C_NONE, style = msTrend == 1 ? label.style_label_down : label.style_label_up, textcolor = msTrend == 1 ? #ff7a7f : #4fd18b, size = size.normal)
 
@@ -1131,12 +1135,12 @@ if drawNow
             color c = pt.bull ? #ff7a7f : #4fd18b
             array<chart.point> pts = array.new<chart.point>()
             for j = 0 to pt.idxs.size() - 1
-                pts.push(chart.point.from_index(pt.idxs.get(j), pt.prices.get(j)))
+                pts.push(chart.point.from_index(f_x(pt.idxs.get(j)), pt.prices.get(j)))
             polyline.new(pts, line_color = c, line_style = done ? line.style_solid : line.style_dashed, line_width = 2)
             int endI = done ? pt.confIdx : math.min(bar_index, pt.lastIdx + 20)
-            int nStart = pt.flatNeck ? pt.idxs.first() : pt.n1Idx
-            line.new(nStart, f_neck(pt, nStart), endI, f_neck(pt, endI), color = c, style = line.style_dashed)
-            label.new(pt.lastIdx, pt.bull ? pt.prices.min() : pt.prices.max(), pt.name + (done ? "成立" : "成形中"), color = C_NONE, style = pt.bull ? label.style_label_up : label.style_label_down, textcolor = c, size = size.small)
+            int nStart = f_x(pt.flatNeck ? pt.idxs.first() : pt.n1Idx)
+            line.new(f_x(nStart), f_neck(pt, nStart), f_x(endI), f_neck(pt, endI), color = c, style = line.style_dashed)
+            label.new(f_x(pt.lastIdx), pt.bull ? pt.prices.min() : pt.prices.max(), pt.name + (done ? "成立" : "成形中"), color = C_NONE, style = pt.bull ? label.style_label_up : label.style_label_down, textcolor = c, size = size.small)
 
 // ═══ 警報（只在指標版）：在「建立警報」選這個指標，條件選下面任一項 ═══
 alertcondition(longSig, "TXChart 做多訊號", "TXChart 做多訊號 {{ticker}} 收盤 {{close}}")
