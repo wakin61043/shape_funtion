@@ -662,8 +662,8 @@ if drRescan
     drStart := pdA.idx
     drEnd := pdB.idx
 if drRescan or not na(drHigh)
-    int from = drRescan ? math.max(pdB.idx + 1, bar_index - MAX_LOOK) : bar_index
-    for i = from to bar_index
+    int fromI = drRescan ? math.max(pdB.idx + 1, bar_index - MAX_LOOK) : bar_index
+    for i = fromI to bar_index
         int off = bar_index - i
         float h = high[off]
         float l = low[off]
