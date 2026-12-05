@@ -30,6 +30,7 @@ const color C_NONE = #00000000
 const string G0 = "共用"
 sessMode = input.string("台指期日夜盤", "盤別切段", options = ["台指期日夜盤", "TradingView 交易時段"], group = G0, tooltip = "台指期日夜盤：日盤 08:45–13:45、夜盤 15:00–05:00 各算一盤（台北時間），與看盤程式相同。其他商品請選 TradingView 交易時段")
 extendBars = input.int(5, "圖形往右延伸 K 數", minval = 0, maxval = 50, group = G0)
+asOfRight = input.bool(true, "圖層跟著畫面右緣", group = G0, tooltip = "拖曳圖表回到過去時，圖層只用畫面最右邊那根 K（含）以前的資料重新計算，呈現當時看得到的樣子；拖回最右邊就回到即時。與看盤程式相同")
 
 const string G_OB = "訂單塊 OB"
 obOn = input.bool(true, "顯示訂單塊", group = G_OB)
@@ -844,8 +845,26 @@ fill(pOrH, pOrL, color.new(C_SW, 92), "開盤區間")
 plot(liqOn and liqShowSess ? prevHi : na, "前盤高", newSess ? na : color.new(C_SESS, 40), style = plot.style_linebr)
 plot(liqOn and liqShowSess ? prevLo : na, "前盤低", newSess ? na : color.new(C_SESS, 40), style = plot.style_linebr)
 
-// ═══ 圖層繪製：只在最後一根重畫（與看盤程式相同，呈現「目前」的狀態）═══
+// ═══ 圖層繪製時點：畫面最右邊那根 K（拖曳時 TradingView 會自動重算），否則最後一根 ═══
+int rvT = chart.right_visible_bar_time
+int lvT = chart.left_visible_bar_time
+bool isAnchor = asOfRight and not na(rvT) and time == rvT
+var bool anchorSeen = false
+var int anchorT = na
+bool drawNow = isAnchor or (barstate.islast and not anchorSeen)
+if drawNow
+    anchorT := time
+if isAnchor and not barstate.islast
+    anchorSeen := true
+var table asOfTb = table.new(position.top_right, 1, 1)
 if barstate.islast
+    if anchorT < time
+        asOfTb.cell(0, 0, "圖層分析至 " + str.format_time(anchorT, "yyyy-MM-dd HH:mm", TZ) + "（拖回最右邊回到即時）", text_color = #e6c34a, bgcolor = color.new(#000000, 30), text_size = size.small)
+    else
+        asOfTb.clear(0, 0)
+
+// ═══ 圖層繪製：呈現「繪製時點那根 K 收完時」的狀態（與看盤程式相同）═══
+if drawNow
     for b in box.all
         b.delete()
     for l in line.all
