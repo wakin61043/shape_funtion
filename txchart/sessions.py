@@ -20,7 +20,20 @@ DAY_CLOSE = time(13, 45)
 NIGHT_OPEN = time(15, 0)
 NIGHT_CLOSE = time(5, 0)
 
-TIMEFRAMES = (1, 5, 10, 60)
+TIMEFRAMES = (1, 5, 10, 15, 60)  # 分 K（由 1 分 K 合成）
+PERIODS = ("D", "W", "M")  # 日 K、週 K、月 K（歷史用富果日 K，當天由 1 分 K 即時更新）
+ALL_TIMEFRAMES: tuple[int | str, ...] = (*TIMEFRAMES, *PERIODS)
+
+
+def parse_tf(value) -> int | str:
+    """把網址參數／設定值轉成週期：分 K 為整數，日週月為 "D"/"W"/"M"。不認得就丟 ValueError。"""
+    text = str(value).strip().upper()
+    if text in PERIODS:
+        return text
+    tf = int(text)
+    if tf not in TIMEFRAMES:
+        raise ValueError(f"不支援的週期：{value}")
+    return tf
 
 
 class Session(str, Enum):

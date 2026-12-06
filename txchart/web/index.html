@@ -25,7 +25,11 @@
     <button data-tf="1">1分</button>
     <button data-tf="5">5分</button>
     <button data-tf="10">10分</button>
+    <button data-tf="15">15分</button>
     <button data-tf="60">60分</button>
+    <button data-tf="D">日</button>
+    <button data-tf="W">週</button>
+    <button data-tf="M">月</button>
   </nav>
   <div class="layers" id="layers" aria-label="分析圖層"></div>
   <button id="gear" class="gear" type="button" aria-controls="panel" aria-expanded="false">⚙<span class="wide"> 分析</span>設定</button>
@@ -37,7 +41,8 @@
   <button id="anchor" class="anchor" type="button" hidden></button>
   <div id="empty" class="empty" hidden>尚無資料</div>
   <aside id="panel" class="panel" hidden aria-label="分析設定">
-    <div class="panel-head"><strong>分析設定</strong><button id="panel-close" class="link" type="button" aria-label="關閉">✕</button></div>
+    <div class="panel-head"><strong>設定</strong><button id="panel-close" class="link" type="button" aria-label="關閉">✕</button></div>
+    <div id="panel-general"></div>
     <div id="panel-body"></div>
     <p class="panel-note">修改會自動儲存，所有週期共用，下次開啟沿用。</p>
   </aside>
@@ -46,6 +51,7 @@
 <script src="vendor/lightweight-charts.standalone.production.js"></script>
 <script src="app.js"></script>
 <script src="overlays.js"></script>
+<script src="ma.js"></script>
 <script>
   // 網頁版：註冊 service worker，手機才能「加到主畫面」當 App 開
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('/sw.js');

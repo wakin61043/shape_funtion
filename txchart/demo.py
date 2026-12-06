@@ -32,6 +32,37 @@ def generate_minutes(end: datetime, days: int = 5, start_price: float = 23000.0,
     return out
 
 
+def generate_daily(first_minute: Bar, years: int = 4, seed: int = 11) -> tuple[dict, dict]:
+    """示範用歷史日 K（日盤、夜盤分開），接在 1 分 K 資料之前，最後收在 1 分 K 的開盤價附近。"""
+    rng = random.Random(seed)
+    end = first_minute.time.date()
+    d = end - timedelta(days=365 * years)
+    steps = []
+    while d < end:
+        if d.weekday() < 5:
+            steps.append(d)
+        d += timedelta(days=1)
+    # 先往回走：從 1 分 K 開盤價倒推，最後一天剛好銜接
+    price = first_minute.open
+    closes = []
+    for _ in steps:
+        closes.append(price)
+        price = price / (1 + rng.gauss(0.0004, 0.012))
+    closes.reverse()
+    regular: dict = {}
+    night: dict = {}
+    prev = price
+    for day, close in zip(steps, closes):
+        mid = prev + (close - prev) * rng.uniform(0.2, 0.6)
+        for store, o, c in ((night, prev, mid), (regular, mid, close)):
+            hi = max(o, c) + abs(rng.gauss(0, 60))
+            lo = min(o, c) - abs(rng.gauss(0, 60))
+            t = datetime.combine(day, datetime.min.time(), TAIPEI)
+            store[day] = Bar(t, round(o), round(hi), round(lo), round(c), rng.randint(30000, 120000))
+        prev = close
+    return regular, night
+
+
 class DemoService:
     def __init__(self, history_days: int = 5, speed: float = 1.0):
         self.store = CandleStore(TIMEFRAMES)
@@ -44,14 +75,18 @@ class DemoService:
 
     def start(self) -> None:
         now = datetime.now(TAIPEI)
-        if session_of(now) is None:
-            # 非交易時段：把示範時鐘放在最近一次日盤中段，才看得到即時跳動
+        if session_of(now) is None or now.weekday() >= 5:
+            # 非交易時段（含週末）：把示範時鐘放在最近一次平日日盤中段，才看得到即時跳動
             now = now.replace(hour=10, minute=30, second=0, microsecond=0)
             if now > datetime.now(TAIPEI):
+                now -= timedelta(days=1)
+            while now.weekday() >= 5:
                 now -= timedelta(days=1)
         self._clock = now
         minutes = generate_minutes(now.replace(second=0, microsecond=0), self.history_days)
         self.store.load_minutes(minutes)
+        if minutes:
+            self.store.set_daily_history(*generate_daily(minutes[0]))
         threading.Thread(target=self._run, name="demo-ticks", daemon=True).start()
 
     def stop(self) -> None:

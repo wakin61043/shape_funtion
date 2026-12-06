@@ -34,7 +34,8 @@ def test_broadcaster_coalesces_updates():
         msgs.append(q.get().decode())
     bars_msg = next(m for m in msgs if m.startswith("event: bars"))
     payload = json.loads(bars_msg.split("data: ", 1)[1])
-    assert sorted(x["tf"] for x in payload) == [1, 5, 10, 60]  # 每個週期只送最後狀態
+    tfs = [x["tf"] for x in payload]
+    assert sorted(tfs, key=str) == sorted([1, 5, 10, 15, 60, "D", "W", "M"], key=str)  # 每個週期只送最後狀態
     assert all(x["close"] == 2 for x in payload)
     assert any(m.startswith("event: status") for m in msgs)
 

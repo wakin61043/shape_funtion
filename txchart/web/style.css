@@ -91,6 +91,21 @@ main { position: relative; flex: 1; min-height: 0; }
 .field.bool { grid-template-columns: auto 1fr; }
 .field .help { grid-column: 1 / -1; color: var(--muted); font-size: 11.5px; line-height: 1.35; }
 input[type="checkbox"] { accent-color: var(--accent); }
+.tf-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 8px; }
+.ma-row { display: grid; grid-template-columns: auto 1fr 44px 64px; gap: 8px; align-items: center; margin: 6px 0; }
+.ma-row label { font-weight: 600; color: var(--ma); cursor: pointer; }
+.ma-row.off label { opacity: 0.5; }
+.ma-row input[type="color"] {
+  width: 44px; height: 26px; padding: 1px 2px; border: 1px solid var(--line); border-radius: 4px;
+  background: var(--bg); cursor: pointer;
+}
+.ma-row select {
+  background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 4px;
+  padding: 3px 4px; font: inherit;
+}
+.mod-head .range { color: var(--muted); font-size: 11px; }
+.legend .ma-val { margin-right: 10px; white-space: nowrap; }
+.legend .ma-val b { margin-right: 0; }
 @media (min-width: 900px) { .with-panel #chart, .with-panel .empty { right: 320px; } }
 
 .foot { padding-bottom: max(2px, env(safe-area-inset-bottom)); }
@@ -111,7 +126,11 @@ input[type="checkbox"] { accent-color: var(--accent); }
   .status { grid-area: status; margin-left: 0; gap: 6px; font-size: 12px; justify-self: end; }
   .clock { display: none; }
   .tfs { grid-area: tfs; }
-  .tfs button { flex: 1; padding: 7px 0; font-size: 14px; }
+  .tfs { min-width: 0; }
+  .tfs button { flex: 1; min-width: 0; padding: 7px 0; font-size: 13px; }
+  .ma-row { grid-template-columns: auto 1fr 52px 72px; }
+  .ma-row input[type="color"] { width: 52px; height: 32px; }
+  .ma-row select { font-size: 16px; padding: 4px; }
   .gear { grid-area: gear; padding: 7px 10px; }
   .wide { display: none; }
   .layers {

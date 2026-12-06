@@ -1,7 +1,7 @@
 """命令列工具。
 
     txchart contract                 顯示目前近月合約
-    txchart verify --days 5          比對自行合成的 5/10/60 分 K 與富果官方 K
+    txchart verify --days 5          比對自行合成的 5/10/15/60 分 K、日 K 與富果官方 K
     txchart watch --tf 5             即時顯示指定週期的 K 棒更新
     txchart app                      開啟看盤視窗（--demo 不需金鑰）
     txchart serve                    網頁版伺服器（雲端主機或讓手機連線，需設定 TXCHART_PASSWORD）
@@ -22,7 +22,8 @@ from .fugle_api import FugleGateway
 from .history import fetch_history
 from .models import Bar
 from .service import MarketDataService, resolve_front_month
-from .sessions import TAIPEI
+from .periods import day_time, minutes_to_daily
+from .sessions import TAIPEI, Session, parse_tf, session_of
 
 
 def _fmt(bar: Bar) -> str:
@@ -63,7 +64,7 @@ def cmd_verify(gw: FugleGateway, args) -> int:
     minutes = fetch_history(gw, c, args.days, timeframe=1)
     print(f"1 分 K：{len(minutes)} 根")
     ok = True
-    for tf in (5, 10, 60):
+    for tf in (5, 10, 15, 60):
         ours = resample(minutes, tf)
         theirs = fetch_history(gw, c, args.days, timeframe=tf)
         same, diffs = compare(ours, theirs)
@@ -71,13 +72,29 @@ def cmd_verify(gw: FugleGateway, args) -> int:
         for d in diffs[: args.show]:
             print("  " + d)
         ok = ok and not diffs
+    # 日 K：日盤、夜盤分開比對（夜盤可確認富果把夜盤算在哪一天，應為隔天的交易日）
+    today = datetime.now(TAIPEI).date()
+    start = min(b.time for b in minutes).date() if minutes else today
+    for sess, label in ((Session.DAY, "日 K・日盤"), (Session.NIGHT, "日 K・夜盤")):
+        part = [b for b in minutes if (w := session_of(b.time)) and w.session is sess]
+        ours_map = minutes_to_daily(part, with_night=True)
+        theirs_map = {b.time.date(): b for b in gw.historical_candles("TXF", c.contract_month, start, today, "D", sess)}
+        both = sorted(set(ours_map) & set(theirs_map))[1:]  # 第一天的夜盤可能沒抓齊，略過
+        ours = [ours_map[d] for d in both]
+        theirs = [Bar(day_time(d), *(getattr(theirs_map[d], k) for k in ("open", "high", "low", "close", "volume")))
+                  for d in both]
+        same, diffs = compare(ours, theirs)
+        print(f"\n[{label}] 一致 {same} 天，差異 {len(diffs)} 天（共同日期 {len(both)} 天）")
+        for d in diffs[: args.show]:
+            print("  " + d)
+        ok = ok and not diffs and bool(both)
     return 0 if ok else 1
 
 
 def cmd_watch(gw: FugleGateway, args) -> int:
     svc = MarketDataService(get_api_key(), history_days=args.days, gateway=gw)
 
-    def on_bar(tf: int, bar: Bar, is_new: bool) -> None:
+    def on_bar(tf: int | str, bar: Bar, is_new: bool) -> None:
         if tf == args.tf:
             mark = "新" if is_new else "  "
             print(f"[{datetime.now(TAIPEI):%H:%M:%S}] {mark} {_fmt(bar)}", flush=True)
@@ -86,7 +103,7 @@ def cmd_watch(gw: FugleGateway, args) -> int:
     svc.start()
     for bar in svc.store.bars(args.tf)[-5:]:
         print("   歷史 " + _fmt(bar))
-    print(f"監看 {svc.contract.symbol} {args.tf} 分 K，Ctrl+C 結束")
+    print(f"監看 {svc.contract.symbol} {args.tf}{' 分' if isinstance(args.tf, int) else ''} K，Ctrl+C 結束")
     try:
         while True:
             time.sleep(1)
@@ -295,7 +312,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--days", type=int, default=5)
     p.add_argument("--show", type=int, default=10, help="每個週期最多列出幾筆差異")
     p = sub.add_parser("watch", help="即時顯示 K 棒")
-    p.add_argument("--tf", type=int, choices=(1, 5, 10, 60), default=5)
+    p.add_argument("--tf", type=parse_tf, default=5, help="1、5、10、15、60，或 D、W、M")
     p.add_argument("--days", type=int, default=5)
     p = sub.add_parser("app", help="開啟看盤視窗")
     p.add_argument("--demo", action="store_true", help="用隨機資料預覽，不需要 API 金鑰")
