@@ -7,14 +7,21 @@
   // 手機直式畫面窄，預設少顯示一些 K 棒，才看得清楚
   const visibleBars = () => (document.getElementById('chart').clientWidth < 600 ? 70 : 160);
 
-  let tf = 5;
+  let tf = 5; // 分 K 為數字，日／週／月 K 為 'D'／'W'／'M'
+  const parseTf = (v) => (/^\d+$/.test(String(v)) ? Number(v) : String(v));
+  const isPeriod = (t = tf) => typeof t === 'string';
   let prevClose = null; // 上一盤收盤，用來算漲跌
   let lastBar = null;
 
+  const WEEK = '日一二三四五六';
   const fmtTime = (t) => {
     const d = new Date(t * 1000);
     const p = (n) => String(n).padStart(2, '0');
-    return `${d.getUTCFullYear()}/${p(d.getUTCMonth() + 1)}/${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
+    const day = `${d.getUTCFullYear()}/${p(d.getUTCMonth() + 1)}/${p(d.getUTCDate())}`;
+    if (tf === 'M') return `${d.getUTCFullYear()}/${p(d.getUTCMonth() + 1)}`;
+    if (tf === 'W') return `${day} 週`;
+    if (tf === 'D') return `${day}（${WEEK[d.getUTCDay()]}）`;
+    return `${day} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
   };
   const el = document.getElementById('chart');
   const chart = LWC.createChart(el, {
@@ -47,7 +54,8 @@
     if (!b) { legend.innerHTML = ''; return; }
     const cls = b.close >= b.open ? 'up' : 'down';
     legend.innerHTML = `<b>${fmtTime(b.time)}</b>開 <b>${b.open}</b>高 <b>${b.high}</b>低 <b>${b.low}</b>` +
-      `收 <b class="${cls}">${b.close}</b>量 <b>${b.volume}</b>`;
+      `收 <b class="${cls}">${b.close}</b>量 <b>${b.volume}</b>` +
+      window.txchart.legendExtras.map((fn) => fn(b.time)).join('');
   }
   const barsByTime = new Map();
   let hoverTime = null; // 游標所在的 K；null 表示顯示最新一根
@@ -81,9 +89,12 @@
   // ---- 載入與更新 -----------------------------------------------------------
   async function load(keepView = false) {
     const range = keepView ? chart.timeScale().getVisibleLogicalRange() : null;
+    const want = tf;
     const res = await fetch(`/api/bars?tf=${tf}`);
     if (needLogin(res)) return;
     const { bars } = await res.json();
+    if (want !== tf) return; // 載入途中又切換了週期
+    chart.applyOptions({ timeScale: { timeVisible: !isPeriod() } });
     barsByTime.clear();
     bars.forEach((b) => barsByTime.set(b.time, b));
     candles.setData(bars);
@@ -132,16 +143,26 @@
 
   // ---- 週期切換 -------------------------------------------------------------
   const tfBtns = [...document.querySelectorAll('#tfs button')];
-  function selectTf(next) {
+  const markTf = () => tfBtns.forEach((b) => b.setAttribute('aria-selected', String(parseTf(b.dataset.tf) === tf)));
+  function selectTf(next, save = true) {
     tf = next;
-    saveSettings({ tf });
-    tfBtns.forEach((b) => b.setAttribute('aria-selected', String(Number(b.dataset.tf) === tf)));
+    if (save) saveSettings({ tf });
+    markTf();
     load();
   }
-  tfBtns.forEach((b) => b.addEventListener('click', () => selectTf(Number(b.dataset.tf))));
+  tfBtns.forEach((b) => b.addEventListener('click', () => selectTf(parseTf(b.dataset.tf))));
+  // 設定裡可以隱藏不用的週期按鈕；目前週期被隱藏時，伺服器會改成第一個還顯示的週期
+  function showTfs(list, serverTf) {
+    const keep = new Set((list || []).map(String));
+    tfBtns.forEach((b) => { b.hidden = keep.size > 0 && !keep.has(b.dataset.tf); });
+    if (serverTf !== undefined && parseTf(serverTf) !== tf) selectTf(parseTf(serverTf), false);
+  }
   document.addEventListener('keydown', (e) => {
-    const map = { '1': 1, '2': 5, '3': 10, '4': 60 };
-    if (map[e.key] && !e.ctrlKey && !e.metaKey && !e.altKey) selectTf(map[e.key]);
+    if (e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+    // 數字鍵 1～8 依序切換畫面上顯示的週期
+    const shown = tfBtns.filter((b) => !b.hidden);
+    const i = Number(e.key) - 1;
+    if (i >= 0 && i < shown.length) selectTf(parseTf(shown[i].dataset.tf));
   });
 
   // ---- 狀態與 SSE -----------------------------------------------------------
@@ -166,7 +187,12 @@
     es = new EventSource('/api/stream');
     es.addEventListener('open', () => { if (connectedOnce) load(true); connectedOnce = true; });
     es.addEventListener('bars', (e) => applyBars(JSON.parse(e.data)));
-    es.addEventListener('reset', () => { load(); loadPrevClose(); });
+    es.addEventListener('reset', (e) => {
+      const only = JSON.parse(e.data || '{}').tfs; // 只有日週月 K 重算時，看分 K 的畫面不必重載
+      if (only && !only.includes(tf)) return;
+      load();
+      if (!only) loadPrevClose();
+    });
     es.addEventListener('status', (e) => showStatus(JSON.parse(e.data)));
     es.addEventListener('error', () => {
       showStatus({ state: 'off' });
@@ -198,7 +224,8 @@
   const LOCAL_KEY = 'txchart-settings';
   function remember(s) {
     if (!s || !s.params) return;
-    try { localStorage.setItem(LOCAL_KEY, JSON.stringify({ tf: s.tf, enabled: s.enabled, params: s.params })); } catch (_) {}
+    const { fresh, ...keep } = s;
+    try { localStorage.setItem(LOCAL_KEY, JSON.stringify(keep)); } catch (_) {}
   }
   async function saveSettings(patch) {
     try {
@@ -231,15 +258,16 @@
     chart, candles, volume, LWC,
     get tf() { return tf; },
     bars: () => [...barsByTime.values()].sort((a, b) => a.time - b.time),
-    onBars: [], onReload: [], saveSettings, remember, ready,
+    onBars: [], onReload: [], legendExtras: [], saveSettings, remember, ready, showTfs, refreshLegend,
   };
 
   (async () => {
     let s = null;
     try { s = await loadSettings(); } catch (_) {}
     settingsReady(s);
-    if (s) tf = s.tf || 5;
-    tfBtns.forEach((b) => b.setAttribute('aria-selected', String(Number(b.dataset.tf) === tf)));
+    if (s) tf = parseTf(s.tf || 5);
+    if (s) showTfs(s.tfs);
+    markTf();
     await load();
     loadPrevClose();
     connect();

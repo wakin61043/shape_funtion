@@ -14,6 +14,7 @@ from datetime import datetime
 
 from .contracts import SETTLEMENT_CUTOFF, Contract, pick_front_month
 from .fugle_api import FugleGateway
+from .daily_history import load_daily_history
 from .history import fetch_today, load_minutes
 from .live import LiveFeed, Trade
 from .sessions import TAIPEI, TIMEFRAMES, Session, bucket_start, current_session
@@ -46,10 +47,15 @@ class MarketDataService:
         self._buffer: list[Trade] | None = None
         self._stop = threading.Event()
         self._roll_thread: threading.Thread | None = None
+        self._daily_thread: threading.Thread | None = None
 
     # ---- 生命週期 ---------------------------------------------------------
     def start(self) -> None:
         self._load_contract()
+        if self._daily_thread is None:
+            # 日週月 K 的歷史資料量大，背景下載，不耽誤分 K 先顯示
+            self._daily_thread = threading.Thread(target=self._load_daily, name="daily-history", daemon=True)
+            self._daily_thread.start()
         if self._roll_thread is not None:  # 失敗重試時不要重複開執行緒
             return
         self._roll_thread = threading.Thread(target=self._watch_roll, name="roll-watch", daemon=True)
@@ -81,6 +87,14 @@ class MarketDataService:
         self._feed.start()
         minutes = load_minutes(self.gw, contract, self.history_days)
         self._finish_backfill(minutes, replace_all=True)
+
+    def _load_daily(self) -> None:
+        try:
+            regular, night = load_daily_history(self.gw)
+        except Exception:  # noqa: BLE001
+            log.exception("歷史日 K 下載失敗，日週月 K 只顯示近期（由 1 分 K 合成）")
+            return
+        self.store.set_daily_history(regular, night)
 
     def _on_connected(self) -> None:
         """重新連線時回補今天的 1 分 K（首次連線由 _load_contract 處理）。"""

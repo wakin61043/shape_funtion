@@ -293,7 +293,8 @@
   const anchorEl = document.getElementById('anchor');
   const fmt = (t) => {
     const d = new Date(t * 1000), p = (n) => String(n).padStart(2, '0');
-    return `${d.getUTCFullYear()}/${p(d.getUTCMonth() + 1)}/${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
+    const day = `${d.getUTCFullYear()}/${p(d.getUTCMonth() + 1)}/${p(d.getUTCDate())}`;
+    return typeof tx.tf === 'string' ? day : `${day} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`; // 日週月 K 不顯示時間
   };
   function viewAnchor() {
     const r = chart.timeScale().getVisibleLogicalRange();

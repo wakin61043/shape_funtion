@@ -1,7 +1,7 @@
 """本機圖表伺服器（只用標準函式庫）。
 
 - GET /                    看盤頁面
-- GET /api/bars?tf=5       指定週期全部 K 棒
+- GET /api/bars?tf=5       指定週期全部 K 棒（tf：1、5、10、15、60 分，或 D、W、M＝日、週、月）
 - GET /api/overlays?tf=5[&until=秒]  分析圖層；until 為畫面右緣 K 棒時間（拖回過去時）
 - GET /api/status          合約、連線狀態
 - GET /api/stream          Server-Sent Events：bars（只含變動的 K 棒）、reset、status
@@ -28,6 +28,7 @@ from urllib.parse import parse_qs, urlparse
 from ..analysis import MODULES, run as run_analysis
 from ..analysis.shapes import Box, HLine, Marker, Polyline, Text
 from ..models import Bar
+from ..sessions import PERIODS, parse_tf
 from ..settings import SettingsStore
 from ..store import CandleStore
 from .auth import PUBLIC_PATHS, Auth, is_direct_local, login_page
@@ -109,7 +110,7 @@ class OverlayCache:
         self._lock = threading.Lock()
         self._cache: OrderedDict[tuple, tuple[tuple, dict]] = OrderedDict()
 
-    def get(self, tf: int, until: int | None = None) -> dict[str, list[dict]]:
+    def get(self, tf: int | str, until: int | None = None) -> dict[str, list[dict]]:
         series = self.store.bars(tf)
         done = completed_bars(series, until)
         # 拖到最新一根（或更右邊）就等同即時模式，共用同一份快取
@@ -137,8 +138,9 @@ class Broadcaster:
     def __init__(self, source: DataSource):
         self.source = source
         self._clients: list[queue.Queue] = []
-        self._pending: dict[tuple[int, int], dict] = {}
+        self._pending: dict[tuple[int | str, int], dict] = {}
         self._reset = False
+        self._period_reset = False  # 只有日週月 K 要重載
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._last_status: dict | None = None
@@ -146,12 +148,18 @@ class Broadcaster:
         self.had_client = False
         source.store.subscribe(self._on_bar)
         source.store.subscribe_reset(self._on_reset)
+        source.store.subscribe_period_reset(self._on_period_reset)
 
     # store 回呼（在資料執行緒）
-    def _on_bar(self, tf: int, bar: Bar, is_new: bool) -> None:
+    def _on_bar(self, tf: int | str, bar: Bar, is_new: bool) -> None:
         payload = bar_to_json(bar)
         with self._lock:
             self._pending[(tf, payload["time"])] = {"tf": tf, **payload}
+
+    def _on_period_reset(self) -> None:
+        with self._lock:
+            self._period_reset = True
+            self._pending = {k: v for k, v in self._pending.items() if k[0] not in PERIODS}
 
     def _on_reset(self) -> None:
         with self._lock:
@@ -190,10 +198,13 @@ class Broadcaster:
     def flush(self) -> None:
         with self._lock:
             reset, self._reset = self._reset, False
-            pending = sorted(self._pending.values(), key=lambda b: (b["tf"], b["time"]))
+            period_reset, self._period_reset = self._period_reset and not reset, False
+            pending = sorted(self._pending.values(), key=lambda b: (str(b["tf"]), b["time"]))
             self._pending.clear()
         if reset:
             self._send("reset", {})
+        elif period_reset:
+            self._send("reset", {"tfs": list(PERIODS)})
         if pending:
             self._send("bars", pending)
         status = self.source.status()
@@ -299,15 +310,15 @@ def make_handler(
                 return
             if url.path == "/api/bars":
                 try:
-                    tf = int(parse_qs(url.query).get("tf", ["5"])[0])
+                    tf = parse_tf(parse_qs(url.query).get("tf", ["5"])[0])
                     bars = source.store.bars(tf)
                 except (ValueError, KeyError):
-                    return self._json({"error": "tf 必須是 1、5、10 或 60"}, HTTPStatus.BAD_REQUEST)
+                    return self._json({"error": "tf 必須是 1、5、10、15、60、D、W 或 M"}, HTTPStatus.BAD_REQUEST)
                 return self._json({"tf": tf, "bars": [bar_to_json(b) for b in bars]})
             if url.path == "/api/overlays":
                 try:
                     q = parse_qs(url.query)
-                    tf = int(q.get("tf", ["5"])[0])
+                    tf = parse_tf(q.get("tf", ["5"])[0])
                     until = int(q["until"][0]) if q.get("until", [""])[0] else None
                     data = overlays.get(tf, until)
                 except (ValueError, KeyError):
@@ -341,7 +352,9 @@ def make_handler(
             except ValueError:
                 return self._json({"error": "JSON 格式錯誤"}, HTTPStatus.BAD_REQUEST)
             if url.path == "/api/settings":
-                return self._json(settings.update(body if isinstance(body, dict) else {}))
+                result = settings.update(body if isinstance(body, dict) else {})
+                source.store.set_daily_night(result["daily_night"])  # 有變才會重算日週月 K
+                return self._json(result)
             if url.path == "/api/settings/reset":
                 return self._json(settings.reset_module(str(body.get("module", ""))))
             return self._json({"error": "找不到"}, HTTPStatus.NOT_FOUND)
@@ -386,6 +399,7 @@ class ChartServer:
         self.settings = settings or SettingsStore()
         self.broadcaster = Broadcaster(source)
         self.overlays = OverlayCache(source.store, self.settings)
+        source.store.set_daily_night(self.settings.get()["daily_night"])
         self.auth = Auth(password)
         handler = make_handler(source, self.broadcaster, self.settings, self.overlays, self.auth)
         try:
