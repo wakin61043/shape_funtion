@@ -4,7 +4,10 @@
     {"tf": 5, "enabled": ["ob", "sr"], "params": {"ob": {"swing": 5, ...}, ...},
      "tfs": [1, 5, 10, 15, 60, "D", "W", "M"],   # 上方要顯示哪些週期按鈕
      "daily_night": false,                       # 日週月 K 是否含夜盤
-     "ma": [{"period": 5, "on": true, "color": "#f5c242", "width": 1}, ...]}
+     "ma": [{"period": 5, "on": true, "color": "#f5c242", "width": 1}, ...],
+     "theme": "dark",                            # 配色：dark（預設深色）、klein（克萊茵藍＋黃）、light（淺色）
+     "drawings": [{"id": "d1", "type": "trend", "points": [{"t": 秒, "p": 價}, ...],
+                   "color": "#4c8dff", "width": 1, "text": ""}, ...]}   # 手動繪圖，所有週期共用
 讀取時一律經過驗證，壞掉或缺漏的欄位用預設值補上，不會讓程式開不起來。
 """
 
@@ -36,6 +39,52 @@ MA_DEFAULTS = (
 )
 MA_PERIODS = tuple(m["period"] for m in MA_DEFAULTS)
 _COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+THEMES = ("dark", "klein", "light")
+# 繪圖種類與需要的點數
+DRAWING_POINTS = {
+    "trend": 2, "ray": 2, "xline": 2, "hline": 1, "hray": 1, "vline": 1,
+    "channel": 3, "rect": 2, "fib": 2, "text": 1,
+}
+MAX_DRAWINGS = 200
+DEFAULT_DRAW_COLOR = "#4c8dff"
+
+
+def normalize_drawings(raw: Any) -> list[dict[str, Any]]:
+    out = []
+    seen = set()
+    for it in raw if isinstance(raw, list) else []:
+        if not isinstance(it, dict) or it.get("type") not in DRAWING_POINTS:
+            continue
+        need = DRAWING_POINTS[it["type"]]
+        pts = []
+        for pt in it.get("points") or []:
+            try:
+                pts.append({"t": int(pt["t"]), "p": round(float(pt["p"]), 2)})
+            except (TypeError, ValueError, KeyError):
+                break
+        if len(pts) < need:
+            continue
+        did = str(it.get("id") or "")[:40] or f"d{len(out)}"
+        if did in seen:
+            continue
+        seen.add(did)
+        color = it.get("color")
+        try:
+            width = min(max(int(it.get("width", 1)), 1), 4)
+        except (TypeError, ValueError):
+            width = 1
+        out.append({
+            "id": did,
+            "type": it["type"],
+            "points": pts[:need],
+            "color": color.lower() if isinstance(color, str) and _COLOR_RE.match(color) else DEFAULT_DRAW_COLOR,
+            "width": width,
+            "text": str(it.get("text") or "")[:200],
+        })
+        if len(out) >= MAX_DRAWINGS:
+            break
+    return out
 
 
 def _tf_or_none(value):
@@ -98,6 +147,8 @@ def normalize(raw: Any) -> dict[str, Any]:
         "tfs": tfs,
         "daily_night": bool(raw.get("daily_night", False)),
         "ma": normalize_ma(raw.get("ma")),
+        "theme": raw.get("theme") if raw.get("theme") in THEMES else "dark",
+        "drawings": normalize_drawings(raw.get("drawings")),
     }
 
 
@@ -129,7 +180,7 @@ class SettingsStore:
             merged = json.loads(json.dumps(self._data))
             if "tf" in patch:
                 merged["tf"] = patch["tf"]
-            for key in ("enabled", "tfs", "daily_night"):
+            for key in ("enabled", "tfs", "daily_night", "theme", "drawings"):
                 if key in patch:
                     merged[key] = patch[key]
             if isinstance(patch.get("ma"), list):

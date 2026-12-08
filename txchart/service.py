@@ -16,9 +16,10 @@ from .contracts import SETTLEMENT_CUTOFF, Contract, pick_front_month
 from .fugle_api import FugleGateway
 from .daily_history import load_daily_history
 from .history import fetch_today, load_minutes
-from .live import LiveFeed, Trade
+from .live import Book, LiveFeed, Trade
 from .sessions import TAIPEI, TIMEFRAMES, Session, bucket_start, current_session
 from .store import CandleStore
+from .tape import MarketTape
 
 log = logging.getLogger(__name__)
 
@@ -41,6 +42,7 @@ class MarketDataService:
         self.history_days = history_days
         self.gw = gateway or FugleGateway(api_key)
         self.store = CandleStore(TIMEFRAMES)
+        self.tape = MarketTape()  # 最佳五檔與成交明細
         self.contract: Contract | None = None
         self._feed: LiveFeed | None = None
         self._lock = threading.Lock()
@@ -83,10 +85,25 @@ class MarketDataService:
         self.contract = contract
         with self._lock:
             self._buffer = []  # 回補完成前先暫存即時成交
-        self._feed = LiveFeed(self.api_key, contract.symbol, self._on_trade, self._on_connected)
+        self._feed = LiveFeed(self.api_key, contract.symbol, self._on_trade, self._on_connected, on_book=self._on_book)
         self._feed.start()
+        self._backfill_tape(contract)
         minutes = load_minutes(self.gw, contract, self.history_days)
         self._finish_backfill(minutes, replace_all=True)
+
+    def _backfill_tape(self, contract: Contract) -> None:
+        """成交明細先補最近 100 筆（失敗不影響看盤）。"""
+        sess = current_session() or Session.DAY
+        try:
+            items = self.gw.intraday_trades(contract.symbol, sess, 100)
+            if not items and sess is Session.DAY:  # 日盤還沒開：補前一晚夜盤
+                items = self.gw.intraday_trades(contract.symbol, Session.NIGHT, 100)
+            self.tape.backfill(items)
+        except Exception:  # noqa: BLE001
+            log.warning("成交明細回補失敗", exc_info=True)
+
+    def _on_book(self, book: Book) -> None:
+        self.tape.set_book(book.time, book.bids, book.asks, book.trial)
 
     def _load_daily(self) -> None:
         try:
@@ -127,6 +144,7 @@ class MarketDataService:
         log.info("回補完成：%d 根 1 分 K，補入暫存成交 %d 筆", len(completed), len(pending))
 
     def _on_trade(self, trade: Trade) -> None:
+        self.tape.add_trade(trade.time, trade.price, trade.size, trade.bid, trade.ask, trade.serial, trade.night)
         with self._lock:
             if self._buffer is not None:
                 self._buffer.append(trade)
