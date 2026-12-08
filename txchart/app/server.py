@@ -4,7 +4,8 @@
 - GET /api/bars?tf=5       指定週期全部 K 棒（tf：1、5、10、15、60 分，或 D、W、M＝日、週、月）
 - GET /api/overlays?tf=5[&until=秒]  分析圖層；until 為畫面右緣 K 棒時間（拖回過去時）
 - GET /api/status          合約、連線狀態
-- GET /api/stream          Server-Sent Events：bars（只含變動的 K 棒）、reset、status
+- GET /api/depth           最佳五檔與最近成交明細
+- GET /api/stream          Server-Sent Events：bars（只含變動的 K 棒）、reset、status、book、trades、tape
 - GET/POST /login          網頁版密碼登入（有設定 TXCHART_PASSWORD 時）
 - GET /healthz             健康檢查（雲端主機用，不需登入）
 
@@ -146,6 +147,12 @@ class Broadcaster:
         self._last_status: dict | None = None
         self.last_client_seen = time.monotonic()
         self.had_client = False
+        self._book: dict | None = None
+        self._new_trades: list[dict] = []
+        self._tape_reset = False
+        tape = getattr(source, "tape", None)
+        if tape is not None:
+            tape.subscribe(self._on_tape)
         source.store.subscribe(self._on_bar)
         source.store.subscribe_reset(self._on_reset)
         source.store.subscribe_period_reset(self._on_period_reset)
@@ -155,6 +162,17 @@ class Broadcaster:
         payload = bar_to_json(bar)
         with self._lock:
             self._pending[(tf, payload["time"])] = {"tf": tf, **payload}
+
+    def _on_tape(self, kind: str, payload) -> None:
+        with self._lock:
+            if kind == "book":
+                self._book = payload
+            elif kind == "trade":
+                self._new_trades.append(payload)
+                del self._new_trades[:-100]
+            elif kind == "reset":
+                self._tape_reset = True
+                self._new_trades.clear()
 
     def _on_period_reset(self) -> None:
         with self._lock:
@@ -201,12 +219,21 @@ class Broadcaster:
             period_reset, self._period_reset = self._period_reset and not reset, False
             pending = sorted(self._pending.values(), key=lambda b: (str(b["tf"]), b["time"]))
             self._pending.clear()
+            book, self._book = self._book, None
+            trades, self._new_trades = self._new_trades, []
+            tape_reset, self._tape_reset = self._tape_reset, False
         if reset:
             self._send("reset", {})
         elif period_reset:
             self._send("reset", {"tfs": list(PERIODS)})
         if pending:
             self._send("bars", pending)
+        if tape_reset:
+            self._send("tape", {})  # 成交明細整批換過：前端重抓 /api/depth
+        elif trades:
+            self._send("trades", trades)  # 舊→新
+        if book is not None:
+            self._send("book", book)
         status = self.source.status()
         if status != self._last_status:
             self._last_status = status
@@ -331,6 +358,9 @@ def make_handler(
                 return self._json({**settings.get(), "fresh": settings.fresh})
             if url.path == "/api/status":
                 return self._json(source.status())
+            if url.path == "/api/depth":
+                tape = getattr(source, "tape", None)
+                return self._json(tape.snapshot() if tape is not None else {"book": None, "trades": []})
             if url.path == "/api/stream":
                 return self._stream()
             return super().do_GET()

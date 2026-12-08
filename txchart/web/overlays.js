@@ -49,7 +49,34 @@
     'vwap-band2': { stroke: 'rgba(245,215,110,0.3)', text: 'rgba(245,215,110,0.6)', width: 1 },
     'orb': { stroke: 'rgba(130,170,255,0.5)', fill: 'rgba(130,170,255,0.05)', text: '#a0bfff', dash: [4, 4] },
   };
-  const st = (k) => STYLE[k] || { stroke: '#888', fill: 'rgba(136,136,136,0.1)', text: '#aaa' };
+  // 淺色配色時，原本偏白、偏淡的顏色在白底上看不到，改用較深的顏色
+  const LIGHT = {
+    'fib': { stroke: 'rgba(90,100,115,0.6)', text: '#5a6473' },
+    'fib-key': { stroke: 'rgba(184,134,11,0.95)', text: '#a0740a' },
+    'fib-leg': { stroke: 'rgba(90,100,115,0.5)', text: '#5a6473' },
+    'sr-res': { stroke: 'rgba(214,120,0,0.6)', fill: 'rgba(255,166,61,0.10)', text: '#c46a00' },
+    'sr-sup': { stroke: 'rgba(31,91,216,0.55)', fill: 'rgba(31,91,216,0.07)', text: '#1f5bd8' },
+    'ms-swing': { text: '#5a6473' },
+    'fvg-ce': { stroke: 'rgba(90,100,115,0.5)' },
+    'fvg-bear': { stroke: 'rgba(0,150,170,0.6)', fill: 'rgba(0,170,190,0.10)', text: '#00879a' },
+    'ifvg-bear': { stroke: 'rgba(0,150,170,0.7)', fill: 'rgba(0,170,190,0.05)', text: '#00879a', dash: [2, 3] },
+    'liq-session': { stroke: 'rgba(60,70,85,0.6)', text: '#3c4655' },
+    'liq-eqh': { stroke: 'rgba(140,60,220,0.9)', text: '#8c3cdc' },
+    'liq-eql': { stroke: 'rgba(140,60,220,0.9)', text: '#8c3cdc' },
+    'liq-sweep-high': { text: '#8c3cdc' },
+    'liq-sweep-low': { text: '#8c3cdc' },
+    'pd-eq': { stroke: 'rgba(90,100,115,0.6)', text: '#5a6473' },
+    'pd-ote': { stroke: 'rgba(184,134,11,0.7)', fill: 'rgba(230,195,74,0.15)', text: '#a0740a' },
+    'pd-ote-line': { stroke: 'rgba(184,134,11,0.9)', text: '#a0740a' },
+    'vwap': { stroke: '#c79a00', text: '#a07c00', width: 1.5 },
+    'vwap-band1': { stroke: 'rgba(199,154,0,0.55)', text: 'rgba(160,124,0,0.9)', width: 1 },
+    'vwap-band2': { stroke: 'rgba(199,154,0,0.35)', text: 'rgba(160,124,0,0.7)', width: 1 },
+    'orb': { stroke: 'rgba(31,91,216,0.5)', fill: 'rgba(31,91,216,0.05)', text: '#1f5bd8', dash: [4, 4] },
+  };
+  const st = (k) => (tx.theme === 'light' && LIGHT[k]) || STYLE[k] || { stroke: '#888', fill: 'rgba(136,136,136,0.1)', text: '#aaa' };
+  let labelBg = 'rgba(14,17,22,0.75)';
+  const updateLabelBg = () => { labelBg = tx.color('--label-bg') + 'bf'; };
+  updateLabelBg();
 
   // ---- 繪圖 primitive -------------------------------------------------------
   class OverlayPrimitive {
@@ -140,7 +167,7 @@
       slots.push(y);
     }
     const left = alignRight ? x - w : x;
-    ctx.fillStyle = 'rgba(14,17,22,0.75)';
+    ctx.fillStyle = labelBg;
     ctx.fillRect(left - 3, y - 8, w + 6, 16);
     ctx.fillStyle = color;
     ctx.fillText(text, left, y);
@@ -150,10 +177,9 @@
   candles.attachPrimitive(prim);
   const markers = LWC.createSeriesMarkers(candles, []);
 
-  // ---- 設定：圖層開關（上方膠囊）與參數面板（右側） -------------------------
+  // ---- 設定：圖層開關與參數都在「分析設定」面板裡 ------------------------------
   let modules = [];
   let settings = { enabled: [], params: {} };
-  const chips = document.getElementById('layers');
   const panel = document.getElementById('panel');
   const body = document.getElementById('panel-body');
   const gear = document.getElementById('gear');
@@ -181,18 +207,6 @@
   const toggle = (k, on) => apply({ enabled: modules.map((m) => m.key).filter((x) => (x === k ? on : isOn(x))) });
 
   function render() {
-    // 上方膠囊
-    chips.innerHTML = '';
-    for (const m of modules) {
-      const lab = document.createElement('label');
-      lab.className = 'layer';
-      const cb = document.createElement('input');
-      cb.type = 'checkbox';
-      cb.checked = isOn(m.key);
-      cb.addEventListener('change', () => toggle(m.key, cb.checked));
-      lab.append(cb, document.createTextNode(m.name));
-      chips.append(lab);
-    }
     // 參數面板：輸入中的欄位不重畫，避免游標跳掉
     if (body.contains(document.activeElement) && document.activeElement.tagName === 'INPUT' && document.activeElement.type === 'number') {
       body.querySelectorAll('.mod').forEach((sec) => sec.classList.toggle('off', !isOn(sec.dataset.key)));
@@ -360,6 +374,12 @@
     // 拖回過去時分析截止點固定，新 K 不影響結果，不必重算
     if (lastTime !== null && newest > lastTime && anchor === null) refresh();
     lastTime = newest;
+  });
+
+  tx.onTheme.push(() => {
+    updateLabelBg();
+    prim.set(prim.shapes);
+    refresh(); // 標記（箭頭）顏色也要換
   });
 
   init();

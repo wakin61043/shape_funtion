@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 from .models import Bar
 from .sessions import TAIPEI, TIMEFRAMES, bucket_start, session_of
 from .store import CandleStore
+from .tape import MarketTape
 
 
 def generate_minutes(end: datetime, days: int = 5, start_price: float = 23000.0, seed: int = 7) -> list[Bar]:
@@ -66,6 +67,7 @@ def generate_daily(first_minute: Bar, years: int = 4, seed: int = 11) -> tuple[d
 class DemoService:
     def __init__(self, history_days: int = 5, speed: float = 1.0):
         self.store = CandleStore(TIMEFRAMES)
+        self.tape = MarketTape()
         self.contract = type("DemoContract", (), {"symbol": "示範資料"})()
         self.history_days = history_days
         self.speed = speed
@@ -103,4 +105,12 @@ class DemoService:
             if bucket_start(self._clock, 1) is None:
                 continue
             price = round(price + self._rng.gauss(0, 3))
-            self.store.apply_trade(self._clock, price, self._rng.randint(1, 15))
+            size = self._rng.randint(1, 15)
+            # 示範五檔：買一／賣一夾著成交價，每檔掛量隨機
+            bid = price - (0 if self._rng.random() < 0.5 else 1)
+            ask = bid + 1
+            rnd = lambda: self._rng.randint(3, 80)  # noqa: E731
+            self.tape.set_book(self._clock, [{"price": bid - i, "size": rnd()} for i in range(5)],
+                               [{"price": ask + i, "size": rnd()} for i in range(5)])
+            self.tape.add_trade(self._clock, price, size, bid, ask)
+            self.store.apply_trade(self._clock, price, size)

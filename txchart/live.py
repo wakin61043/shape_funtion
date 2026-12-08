@@ -24,6 +24,8 @@ class Trade:
     symbol: str
     serial: int | None = None
     night: bool = False
+    bid: float | None = None  # 成交當下的買一價／賣一價（判斷內外盤用）
+    ask: float | None = None
 
 
 def parse_trades_message(raw: str | bytes | dict) -> list[Trade]:
@@ -46,8 +48,30 @@ def parse_trades_message(raw: str | bytes | dict) -> list[Trade]:
         price, size = t.get("price"), t.get("size")
         if not price or not size:
             continue
-        out.append(Trade(ts, float(price), float(size), symbol, serial, night))
+        bid, ask = t.get("bid"), t.get("ask")
+        out.append(Trade(ts, float(price), float(size), symbol, serial, night,
+                         float(bid) if bid else None, float(ask) if ask else None))
     return out
+
+
+@dataclass(frozen=True, slots=True)
+class Book:
+    time: datetime
+    bids: list  # [{"price":…, "size":…}, …] 最佳在前
+    asks: list
+    trial: bool = False
+
+
+def parse_books_message(raw: str | bytes | dict) -> Book | None:
+    """books 頻道（最佳五檔）。非五檔訊息回傳 None。"""
+    msg = json.loads(raw) if isinstance(raw, (str, bytes, bytearray)) else raw
+    if msg.get("event") != "data" or msg.get("channel") != "books":
+        return None
+    data = msg.get("data") or {}
+    ts_raw = data.get("time")
+    if ts_raw is None:
+        return None
+    return Book(parse_epoch(ts_raw), list(data.get("bids") or []), list(data.get("asks") or []), bool(data.get("isTrial")))
 
 
 class SerialDeduper:
@@ -87,11 +111,13 @@ class LiveFeed:
         on_trade: Callable[[Trade], None],
         on_connected: Callable[[], None] | None = None,
         max_backoff: float = 30.0,
+        on_book: Callable[[Book], None] | None = None,
     ):
         self.api_key = api_key
         self.symbol = symbol
         self.on_trade = on_trade
         self.on_connected = on_connected
+        self.on_book = on_book
         self.max_backoff = max_backoff
         self._stop = threading.Event()
         self._disconnected = threading.Event()
@@ -116,7 +142,13 @@ class LiveFeed:
     # ---- 內部 -------------------------------------------------------------
     def _handle_message(self, raw) -> None:
         try:
-            trades = parse_trades_message(raw)
+            msg = json.loads(raw) if isinstance(raw, (str, bytes, bytearray)) else raw
+            if msg.get("channel") == "books":
+                book = parse_books_message(msg)
+                if book and self.on_book:
+                    self.on_book(book)
+                return
+            trades = parse_trades_message(msg)
         except Exception:  # noqa: BLE001
             log.exception("無法解析訊息：%r", raw)
             return
@@ -141,7 +173,9 @@ class LiveFeed:
         self._client = client
         for after_hours in (False, True):
             client.subscribe({"channel": "trades", "symbol": self.symbol, "afterHours": after_hours})
-        log.info("已訂閱 %s 即時成交（日盤＋夜盤）", self.symbol)
+            if self.on_book:
+                client.subscribe({"channel": "books", "symbol": self.symbol, "afterHours": after_hours})
+        log.info("已訂閱 %s 即時成交與最佳五檔（日盤＋夜盤）", self.symbol)
         self.connected = True
         if self.on_connected:
             self.on_connected()

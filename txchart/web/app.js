@@ -1,9 +1,9 @@
 /* 台指期看盤前端：K 線＋成交量，SSE 即時更新。步驟三的分析圖層會掛在 window.txchart 上。 */
 (() => {
   const LWC = window.LightweightCharts;
-  const css = getComputedStyle(document.documentElement);
-  const C = (n) => css.getPropertyValue(n).trim();
-  const UP = C('--up'), DOWN = C('--down');
+  // 配色取自 CSS 變數（style.css 依 data-theme 切換），換配色時重新套用到圖表
+  const C = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  let UP = C('--up'), DOWN = C('--down');
   // 手機直式畫面窄，預設少顯示一些 K 棒，才看得清楚
   const visibleBars = () => (document.getElementById('chart').clientWidth < 600 ? 70 : 160);
 
@@ -24,21 +24,27 @@
     return `${day} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
   };
   const el = document.getElementById('chart');
+  const themeOptions = () => ({
+    layout: {
+      background: { color: C('--bg') }, textColor: C('--muted'),
+      panes: { separatorColor: C('--line'), separatorHoverColor: C('--line') },
+    },
+    grid: { vertLines: { color: C('--grid') }, horzLines: { color: C('--grid') } },
+    rightPriceScale: { borderColor: C('--line') },
+    timeScale: { borderColor: C('--line') },
+    crosshair: { vertLine: { labelBackgroundColor: C('--muted') }, horzLine: { labelBackgroundColor: C('--muted') } },
+  });
   const chart = LWC.createChart(el, {
     autoSize: true,
-    layout: {
-      background: { color: C('--bg') }, textColor: C('--muted'), fontSize: 12,
-      panes: { separatorColor: C('--line'), separatorHoverColor: C('--line'), enableResize: true },
-      attributionLogo: false,
-    },
-    grid: { vertLines: { color: '#1a2029' }, horzLines: { color: '#1a2029' } },
-    rightPriceScale: { borderColor: C('--line') },
-    timeScale: { borderColor: C('--line'), timeVisible: true, secondsVisible: false, rightOffset: 6 },
+    layout: { fontSize: 12, panes: { enableResize: true }, attributionLogo: false },
+    timeScale: { timeVisible: true, secondsVisible: false, rightOffset: 6 },
     crosshair: { mode: LWC.CrosshairMode.Normal },
     localization: { locale: 'zh-TW', timeFormatter: (t) => fmtTime(t) },
   });
+  chart.applyOptions(themeOptions());
+  const candleColors = () => ({ upColor: UP, downColor: DOWN, wickUpColor: UP, wickDownColor: DOWN });
   const candles = chart.addSeries(LWC.CandlestickSeries, {
-    upColor: UP, downColor: DOWN, wickUpColor: UP, wickDownColor: DOWN, borderVisible: false,
+    ...candleColors(), borderVisible: false,
     priceFormat: { type: 'price', precision: 0, minMove: 1 },
   });
   const volume = chart.addSeries(LWC.HistogramSeries, {
@@ -47,6 +53,23 @@
   chart.panes()[1].setStretchFactor(0.22);
 
   const volPoint = (b) => ({ time: b.time, value: b.volume, color: (b.close >= b.open ? UP : DOWN) + '99' });
+
+  // ---- 配色 ---------------------------------------------------------------
+  const THEMES = ['dark', 'klein', 'light'];
+  let theme = document.documentElement.dataset.theme || 'dark';
+  function applyTheme(name) {
+    if (!THEMES.includes(name)) name = 'dark';
+    const changed = name !== theme;
+    theme = name;
+    document.documentElement.dataset.theme = name;
+    try { localStorage.setItem('txchart-theme', name); } catch (_) {}
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', C('--panel'));
+    UP = C('--up'); DOWN = C('--down');
+    chart.applyOptions(themeOptions());
+    candles.applyOptions(candleColors());
+    if (changed && barsByTime.size) volume.setData(window.txchart.bars().map(volPoint));
+    window.txchart.onTheme.forEach((fn) => fn(name));
+  }
 
   // ---- 圖例 ---------------------------------------------------------------
   const legend = document.getElementById('legend');
@@ -58,6 +81,7 @@
       window.txchart.legendExtras.map((fn) => fn(b.time)).join('');
   }
   const barsByTime = new Map();
+  let times = []; // 目前週期 K 棒時間（遞增），給繪圖工具換算座標
   let hoverTime = null; // 游標所在的 K；null 表示顯示最新一根
   const refreshLegend = () => showLegend((hoverTime !== null && barsByTime.get(hoverTime)) || lastBar);
   chart.subscribeCrosshairMove((p) => {
@@ -97,6 +121,7 @@
     chart.applyOptions({ timeScale: { timeVisible: !isPeriod() } });
     barsByTime.clear();
     bars.forEach((b) => barsByTime.set(b.time, b));
+    times = bars.map((b) => b.time);
     candles.setData(bars);
     volume.setData(bars.map(volPoint));
     lastBar = bars[bars.length - 1] || null;
@@ -127,6 +152,7 @@
       }
       candles.update(b);
       volume.update(volPoint(b));
+      if (!times.length || b.time > times[times.length - 1]) times.push(b.time);
       barsByTime.set(b.time, b);
       lastBar = b;
       document.getElementById('empty').hidden = true;
@@ -185,6 +211,8 @@
   function connect() {
     if (es) es.close();
     es = new EventSource('/api/stream');
+    window.txchart.stream = es;
+    if (window.txchart.onStream) window.txchart.onStream(es); // 五檔／成交明細
     es.addEventListener('open', () => { if (connectedOnce) load(true); connectedOnce = true; });
     es.addEventListener('bars', (e) => applyBars(JSON.parse(e.data)));
     es.addEventListener('reset', (e) => {
@@ -259,6 +287,9 @@
     get tf() { return tf; },
     bars: () => [...barsByTime.values()].sort((a, b) => a.time - b.time),
     onBars: [], onReload: [], legendExtras: [], saveSettings, remember, ready, showTfs, refreshLegend,
+    onTheme: [], applyTheme, color: C, get theme() { return theme; },
+    get chartTimes() { return times; }, // 目前週期所有 K 棒時間（遞增）
+    barAt: (t) => barsByTime.get(t),
   };
 
   (async () => {
@@ -267,6 +298,7 @@
     settingsReady(s);
     if (s) tf = parseTf(s.tf || 5);
     if (s) showTfs(s.tfs);
+    if (s) applyTheme(s.theme);
     markTf();
     await load();
     loadPrevClose();

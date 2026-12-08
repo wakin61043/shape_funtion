@@ -107,6 +107,18 @@
     if (!settings) return;
     box.innerHTML = '';
 
+    // 配色
+    const thSec = el('section', { className: 'mod' });
+    thSec.append(el('div', { className: 'mod-head' }, el('strong', { textContent: '配色' })));
+    const thChips = el('div', { className: 'tf-chips', role: 'radiogroup' });
+    for (const [key, name] of [['dark', '深色（預設）'], ['klein', '克萊茵藍＋黃'], ['light', '淺色']]) {
+      const rb = el('input', { type: 'radio', name: 'theme', value: key, checked: (settings.theme || 'dark') === key });
+      rb.addEventListener('change', () => { tx.applyTheme(key); save({ theme: key }); });
+      thChips.append(el('label', { className: 'layer' }, rb, name));
+    }
+    thSec.append(thChips);
+    box.append(thSec);
+
     // 週期
     const tfSec = el('section', { className: 'mod' });
     tfSec.append(el('div', { className: 'mod-head' }, el('strong', { textContent: 'K 線週期' })));
