@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from .fugle_api import parse_epoch
-from .sessions import session_of
+from .sessions import current_session, session_of
 
 log = logging.getLogger(__name__)
 
@@ -98,10 +98,16 @@ class SerialDeduper:
         self._last.clear()
 
 
+# 盤中超過這麼久沒收到任何訊息（成交或五檔），視為連線已經「假活著」，主動重連
+STALE_SECONDS = 30.0
+
+
 class LiveFeed:
     """背景執行緒維持 WebSocket 連線；每筆成交呼叫 on_trade。
 
     on_connected 在每次（重新）連線並訂閱完成後呼叫，用來回補斷線期間的資料。
+    盤中若連線沒斷、卻超過 STALE_SECONDS 沒有任何訊息（例如日盤轉夜盤後富果沒再推送），
+    會主動斷線重連並重新訂閱，重連後的 on_connected 會把漏掉的 K 棒補回來。
     """
 
     def __init__(
@@ -125,6 +131,8 @@ class LiveFeed:
         self._client = None
         self._dedup = SerialDeduper()
         self.connected = False
+        self.stale_seconds = STALE_SECONDS
+        self._last_message = time.monotonic()
 
     def start(self) -> None:
         self._thread = threading.Thread(target=self._run, name="fugle-live", daemon=True)
@@ -141,6 +149,7 @@ class LiveFeed:
 
     # ---- 內部 -------------------------------------------------------------
     def _handle_message(self, raw) -> None:
+        self._last_message = time.monotonic()
         try:
             msg = json.loads(raw) if isinstance(raw, (str, bytes, bytearray)) else raw
             if msg.get("channel") == "books":
@@ -166,9 +175,11 @@ class LiveFeed:
 
         client = WebSocketClient(api_key=self.api_key).futopt
         client.on("message", self._handle_message)
-        client.on("disconnect", self._handle_disconnect)
+        # 只理會目前這條連線的斷線事件；主動丟掉的舊連線晚到的斷線通知不能把新連線一起判死
+        client.on("disconnect", lambda *a: self._handle_disconnect(*a) if self._client in (None, client) else None)
         client.on("error", lambda err: log.warning("WebSocket 錯誤：%s", err))
         self._disconnected.clear()
+        self._last_message = time.monotonic()
         client.connect()
         self._client = client
         for after_hours in (False, True):
@@ -180,13 +191,38 @@ class LiveFeed:
         if self.on_connected:
             self.on_connected()
 
+    def is_stale(self, now: float | None = None) -> bool:
+        """盤中且太久沒收到訊息。休市時本來就不會有訊息，不算。"""
+        if current_session() is None:
+            return False
+        now = time.monotonic() if now is None else now
+        return now - self._last_message > self.stale_seconds
+
+    def _wait_until_dead(self, poll: float = 5.0) -> None:
+        """等到斷線；盤中太久沒訊息時主動斷線，讓外層重連。"""
+        while not self._disconnected.wait(poll):
+            if self._stop.is_set():
+                return
+            if self.is_stale():
+                log.warning("盤中已 %.0f 秒沒收到 %s 的任何訊息，重新連線並重新訂閱",
+                            time.monotonic() - self._last_message, self.symbol)
+                self.connected = False
+                client = self._client
+                self._client = None
+                try:
+                    if client is not None:
+                        client.disconnect()
+                except Exception:  # noqa: BLE001
+                    pass
+                return
+
     def _run(self) -> None:
         backoff = 1.0
         while not self._stop.is_set():
             try:
                 self._connect_once()
                 backoff = 1.0
-                self._disconnected.wait()
+                self._wait_until_dead()
             except Exception:  # noqa: BLE001
                 log.exception("WebSocket 連線失敗")
             if self._stop.is_set():
