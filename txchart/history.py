@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from datetime import date, datetime, timedelta
 
-from .contracts import Contract
+from .contracts import NEAR_MONTH, Contract
 from .fugle_api import FugleGateway
 from .models import Bar
 from .sessions import TAIPEI, Session
@@ -26,20 +26,24 @@ def _date_chunks(start: date, end: date, days: int = CHUNK_DAYS):
 
 def fetch_history(
     gw: FugleGateway,
-    contract: Contract,
     days: int = 20,
     timeframe: int | str = 1,
     product: str = "TXF",
     today: date | None = None,
+    contract_month: str = NEAR_MONTH,
 ) -> list[Bar]:
-    """抓 contract 最近 days 個日曆天的歷史 K（日盤＋夜盤），依時間排序。"""
+    """抓最近 days 個日曆天的歷史 K（日盤＋夜盤），依時間排序。
+
+    預設 contract_month=1!（近月連續，即 FITXN*1）：跨過結算日時，
+    結算前用舊近月、結算後用新近月，不會在換月後把次月的冷清行情當成歷史。
+    """
     today = today or datetime.now(TAIPEI).date()
     start = today - timedelta(days=days)
     merged: dict[datetime, Bar] = {}
     for s, e in _date_chunks(start, today):
         for session in (Session.DAY, Session.NIGHT):
-            bars = gw.historical_candles(product, contract.contract_month, s, e, timeframe, session)
-            log.debug("歷史 %s %s~%s %s：%d 根", contract.symbol, s, e, session.value, len(bars))
+            bars = gw.historical_candles(product, contract_month, s, e, timeframe, session)
+            log.debug("歷史 %s %s %s~%s %s：%d 根", product, contract_month, s, e, session.value, len(bars))
             for b in bars:
                 merged[b.time] = b
     return [merged[t] for t in sorted(merged)]
@@ -55,7 +59,7 @@ def fetch_today(gw: FugleGateway, contract: Contract) -> list[Bar]:
 
 
 def load_minutes(gw: FugleGateway, contract: Contract, days: int = 20) -> list[Bar]:
-    merged = {b.time: b for b in fetch_history(gw, contract, days)}
+    merged = {b.time: b for b in fetch_history(gw, days)}
     for b in fetch_today(gw, contract):
         merged[b.time] = b  # 盤中資料較新，覆蓋同時間的歷史資料
     return [merged[t] for t in sorted(merged)]

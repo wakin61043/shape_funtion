@@ -3,7 +3,7 @@
 內容：
     {"tf": 5, "enabled": ["ob", "sr"], "params": {"ob": {"swing": 5, ...}, ...},
      "tfs": [1, 5, 10, 15, 60, "D", "W", "M"],   # 上方要顯示哪些週期按鈕
-     "daily_night": false,                       # 日週月 K 是否含夜盤
+     "daily_night": true,                        # 日週月 K 是否含夜盤（FITXN*1 全盤，預設含）
      "ma": [{"period": 5, "on": true, "color": "#f5c242", "width": 1}, ...],
      "theme": "dark",                            # 配色：dark（預設深色）、klein（克萊茵藍＋黃）、light（淺色）
      "drawings": [{"id": "d1", "type": "trend", "points": [{"t": 秒, "p": 價}, ...],
@@ -145,7 +145,7 @@ def normalize(raw: Any) -> dict[str, Any]:
         "enabled": enabled,
         "params": params,
         "tfs": tfs,
-        "daily_night": bool(raw.get("daily_night", False)),
+        "daily_night": bool(raw.get("daily_night", True)),
         "ma": normalize_ma(raw.get("ma")),
         "theme": raw.get("theme") if raw.get("theme") in THEMES else "dark",
         "drawings": normalize_drawings(raw.get("drawings")),

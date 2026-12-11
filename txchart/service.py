@@ -12,7 +12,7 @@ import logging
 import threading
 from datetime import datetime
 
-from .contracts import SETTLEMENT_CUTOFF, Contract, pick_front_month
+from .contracts import DISPLAY_SYMBOL, SETTLEMENT_CUTOFF, Contract, pick_front_month
 from .fugle_api import FugleGateway
 from .daily_history import load_daily_history
 from .history import fetch_today, load_minutes
@@ -71,7 +71,8 @@ class MarketDataService:
     def status(self) -> dict:
         connected = bool(self._feed and self._feed.connected)
         return {
-            "symbol": self.contract.symbol if self.contract else None,
+            "symbol": DISPLAY_SYMBOL,
+            "contract": self.contract.symbol if self.contract else None,
             "state": "live" if connected else "connecting",
             "session": session_label(),
         }
