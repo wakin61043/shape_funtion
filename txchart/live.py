@@ -99,7 +99,7 @@ class SerialDeduper:
 
 
 # 盤中超過這麼久沒收到任何訊息（成交或五檔），視為連線已經「假活著」，主動重連
-STALE_SECONDS = 120.0
+STALE_SECONDS = 30.0
 
 
 class LiveFeed:
@@ -198,7 +198,7 @@ class LiveFeed:
         now = time.monotonic() if now is None else now
         return now - self._last_message > self.stale_seconds
 
-    def _wait_until_dead(self, poll: float = 15.0) -> None:
+    def _wait_until_dead(self, poll: float = 5.0) -> None:
         """等到斷線；盤中太久沒訊息時主動斷線，讓外層重連。"""
         while not self._disconnected.wait(poll):
             if self._stop.is_set():
