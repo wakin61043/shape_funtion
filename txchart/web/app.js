@@ -196,7 +196,11 @@
   const STATE = { live: '即時', connecting: '連線中', demo: '示範模式', off: '與程式斷線' };
   const SESSION = { day: '日盤', night: '夜盤', closed: '休市', demo: '' };
   function showStatus(s) {
-    if (s.symbol) document.getElementById('symbol').textContent = s.symbol;
+    if (s.symbol) {
+      const el = document.getElementById('symbol');
+      el.textContent = s.symbol;
+      el.title = s.contract ? `目前近月合約 ${s.contract}` : '';
+    }
     dot.className = 'dot ' + (s.state === 'live' ? 'live' : s.state === 'demo' ? 'demo' : s.state === 'off' ? 'off' : '');
     const sess = SESSION[s.session] ?? '';
     stateEl.textContent = (STATE[s.state] || s.state) + (sess ? `・${sess}` : '');

@@ -17,6 +17,7 @@ import time
 from datetime import datetime
 
 from .aggregate import resample
+from .contracts import DISPLAY_SYMBOL, NEAR_MONTH
 from .config import ConfigError, ask_api_key, ask_password, get_api_key, is_frozen
 from .fugle_api import FugleGateway
 from .history import fetch_history
@@ -54,19 +55,19 @@ def compare(ours: list[Bar], theirs: list[Bar]) -> tuple[int, list[str]]:
 
 def cmd_contract(gw: FugleGateway, args) -> int:
     c = resolve_front_month(gw)
-    print(f"近月合約：{c.symbol}（contractMonth={c.contract_month}，最後交易日 {c.end_date}）")
+    print(f"商品 {DISPLAY_SYMBOL}（富果歷史 contractMonth={NEAR_MONTH}），目前近月合約：{c.symbol}（最後交易日 {c.end_date}）")
     return 0
 
 
 def cmd_verify(gw: FugleGateway, args) -> int:
     c = resolve_front_month(gw)
-    print(f"近月合約 {c.symbol}，比對最近 {args.days} 天")
-    minutes = fetch_history(gw, c, args.days, timeframe=1)
+    print(f"{DISPLAY_SYMBOL}（目前近月 {c.symbol}），比對最近 {args.days} 天")
+    minutes = fetch_history(gw, args.days, timeframe=1)
     print(f"1 分 K：{len(minutes)} 根")
     ok = True
     for tf in (5, 10, 15, 60):
         ours = resample(minutes, tf)
-        theirs = fetch_history(gw, c, args.days, timeframe=tf)
+        theirs = fetch_history(gw, args.days, timeframe=tf)
         same, diffs = compare(ours, theirs)
         print(f"\n[{tf} 分 K] 一致 {same} 根，差異 {len(diffs)} 根（合成 {len(ours)}／富果 {len(theirs)}）")
         for d in diffs[: args.show]:
@@ -78,7 +79,7 @@ def cmd_verify(gw: FugleGateway, args) -> int:
     for sess, label in ((Session.DAY, "日 K・日盤"), (Session.NIGHT, "日 K・夜盤")):
         part = [b for b in minutes if (w := session_of(b.time)) and w.session is sess]
         ours_map = minutes_to_daily(part, with_night=True)
-        theirs_map = {b.time.date(): b for b in gw.historical_candles("TXF", c.contract_month, start, today, "D", sess)}
+        theirs_map = {b.time.date(): b for b in gw.historical_candles("TXF", NEAR_MONTH, start, today, "D", sess)}
         both = sorted(set(ours_map) & set(theirs_map))[1:]  # 第一天的夜盤可能沒抓齊，略過
         ours = [ours_map[d] for d in both]
         theirs = [Bar(day_time(d), *(getattr(theirs_map[d], k) for k in ("open", "high", "low", "close", "volume")))
@@ -103,7 +104,7 @@ def cmd_watch(gw: FugleGateway, args) -> int:
     svc.start()
     for bar in svc.store.bars(args.tf)[-5:]:
         print("   歷史 " + _fmt(bar))
-    print(f"監看 {svc.contract.symbol} {args.tf}{' 分' if isinstance(args.tf, int) else ''} K，Ctrl+C 結束")
+    print(f"監看 {DISPLAY_SYMBOL}（{svc.contract.symbol}） {args.tf}{' 分' if isinstance(args.tf, int) else ''} K，Ctrl+C 結束")
     try:
         while True:
             time.sleep(1)

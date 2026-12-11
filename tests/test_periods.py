@@ -133,14 +133,14 @@ def test_daily_history_chunks_and_cache(tmp_path):
 
 def test_settings_defaults_and_ma(tmp_path):
     s = normalize({})
-    assert s["tfs"] == [1, 5, 10, 15, 60, "D", "W", "M"] and s["daily_night"] is False
+    assert s["tfs"] == [1, 5, 10, 15, 60, "D", "W", "M"] and s["daily_night"] is True
     assert [m["period"] for m in s["ma"]] == list(MA_PERIODS) == [5, 10, 20, 60, 120, 240]
     store = SettingsStore(tmp_path / "settings.json")
     out = store.update({"tf": "D", "ma": [{"period": 10, "on": True, "color": "#ABCDEF", "width": 9}],
-                        "daily_night": True})
+                        "daily_night": False})
     ma10 = next(m for m in out["ma"] if m["period"] == 10)
     assert ma10 == {"period": 10, "on": True, "color": "#abcdef", "width": 4}
-    assert out["tf"] == "D" and out["daily_night"] is True
+    assert out["tf"] == "D" and out["daily_night"] is False
     bad = store.update({"ma": [{"period": 20, "color": "red", "width": "x"}]})
     assert next(m for m in bad["ma"] if m["period"] == 20)["color"] == "#e040fb"
     # 目前週期被隱藏時改到第一個還顯示的週期

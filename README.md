@@ -116,7 +116,7 @@ copy .env.example .env      # Mac: cp .env.example .env，再填入 FUGLE_API_KE
 ```bash
 python -m txchart app               # 開啟看盤視窗（Windows 用 .venv\Scripts\python）
 python -m txchart app --demo        # 不需金鑰，用隨機資料預覽畫面
-python -m txchart contract          # 顯示目前近月合約
+python -m txchart contract          # 顯示商品 FITXN*1 目前對應的近月合約
 python -m txchart verify --days 5   # 合成的 5/10/15/60 分 K、日 K（日盤／夜盤）與富果官方 K 逐根比對
 python -m txchart watch --tf 5      # 盤中即時列印 5 分 K 更新（--tf D 看日 K）
 python -m txchart serve             # 網頁版伺服器（手機／雲端用，需設定 TXCHART_PASSWORD）
@@ -129,12 +129,14 @@ python -m txchart serve --demo      # 網頁版用隨機資料預覽
 
 - **時段切段**：日盤 08:45–13:45、夜盤 15:00–05:00，多分鐘 K 以各盤開盤時間為錨點
   （60 分 K 日盤為 08:45、09:45 … 12:45）。收盤集合競價（13:45:00／05:00:00）併入最後一根。
-- **近月合約**：從富果 `intraday/tickers` 取 TXF 月份合約，選最近到期者；結算日 13:30 後自動換下一月。
+- **商品 FITXN\*1**：台指期近月、日夜盤合併（同 XQ／三竹的 FITXN\*1）。富果沒有這個代碼，所以歷史 1 分 K 用富果近月連續
+  `contractMonth=1!`（日盤＋夜盤，換月前後各用當時的近月），即時成交與今日盤中資料用目前近月合約：從富果
+  `intraday/tickers` 取 TXF 月份合約，選最近到期者；結算日 13:30 後自動換下一月。滑鼠停在左上角商品名稱可看目前合約。
   分 K 使用單一合約資料，不做連續月拼接。
 - **日／週／月 K**：歷史用富果歷史日 K（近月連續 `1!`，日盤從 2010 年、夜盤從 2017-05 起；富果不做換月價差調整，
   換月日可能有跳空），第一次背景下載後快取在 `~/.txchart/daily_history.json`，之後每次只補最近兩週。
   富果最後一個交易日起改用 1 分 K 合成，盤中即時跳動。日 K 以交易日為單位（夜盤歸隔天，週五夜盤歸週一）；
-  預設只算日盤（與期交所、富果日 K 相同），設定可改「含夜盤」（前一晚夜盤併入隔天日 K）。
+  預設含夜盤（FITXN\*1 全盤：前一晚夜盤併入隔天日 K），設定可關掉改成只算日盤（與期交所、富果日 K 相同）。
   週 K 以週一、月 K 以 1 日為時間，由日 K 合成。
 - **回補與即時**：先訂閱 WebSocket `trades`（日盤＋夜盤），成交暫存；接著用歷史 API 抓過去 1 分 K、
   盤中 API 抓今天，再把暫存成交補上。進行中的那一分鐘以即時成交重建，避免重複計量。
