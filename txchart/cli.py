@@ -320,6 +320,8 @@ def cmd_backtest(args) -> int:
     cfg = bt.Config(
         tf=args.tf, lev=args.lev, etf_sl=args.sl, etf_tp=args.tp, cost=args.cost, rsi_period=args.rsi,
         swing=args.swing, tolerance_atr=args.tolerance, choch_wait=args.choch_wait, oos_frac=args.oos,
+        stop_mode=args.stop, target_mode=args.target, target_r=args.target_r, buffer_atr=args.buffer,
+        min_rr=args.min_rr, max_cost_frac=args.max_cost, risk_money=args.risk,
     )
     end = date.fromisoformat(args.end) if args.end else date.today()
     start = date.fromisoformat(args.start) if args.start else end - timedelta(days=730)
@@ -339,9 +341,15 @@ def cmd_backtest(args) -> int:
     if len(bars) < 200:
         print("資料太少，無法回測", file=sys.stderr)
         return 1
-    result = bt.run(bars, cfg)
     print()
-    bt.print_table(result)
+    if args.grid:
+        result = bt.run_grid(bars, cfg)
+        print("各組合：扣成本期望值R／毛期望值R（不扣成本）／筆數")
+        bt.print_grid(result)
+    else:
+        result = bt.run(bars, cfg)
+        print(cfg.label)
+        bt.print_table(result)
     md, trades = bt.write_outputs(result, cfg, _txchart_home() / "backtest")
     print(f"\n報告：{md}\n交易明細：{trades}")
     return 0
@@ -383,6 +391,15 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--cost", type=float, default=0.25, help="00631L 一趟來回成本 %%（手續費、證交稅、滑價）")
     p.add_argument("--lev", type=float, default=2.0, help="00631L 對台指期的倍數")
     p.add_argument("--oos", type=float, default=0.3, help="最後多少比例的交易日當樣本外")
+    p.add_argument("--stop", choices=("pct", "prev", "sweep", "sr"), default="pct",
+                   help="停損：pct 固定百分比、prev 前一根高低、sweep 掃流動性那根、sr 支撐壓力平台")
+    p.add_argument("--target", choices=("r", "liq"), default="r", help="停利：r 固定倍數、liq 對面流動性")
+    p.add_argument("--target-r", type=float, default=None, help="停利倍數（預設 2，即 --tp ÷ --sl）")
+    p.add_argument("--buffer", type=float, default=0.3, help="結構停損外加的緩衝（ATR 倍數）")
+    p.add_argument("--min-rr", type=float, default=1.0, help="對面流動性停利至少要幾倍風險才做")
+    p.add_argument("--max-cost", type=float, default=None, help="成本超過 1R 的這個比例就不做，例如 0.25")
+    p.add_argument("--risk", type=float, default=10_000, help="每筆固定虧損金額（元）")
+    p.add_argument("--grid", action="store_true", help="一次比較 4 種停損 × 2 種停利")
     p = sub.add_parser("startup", help="Windows：設定開機自動啟動網頁版（--remove 取消）")
     p.add_argument("--remove", action="store_true")
     argv = sys.argv[1:] if argv is None else argv

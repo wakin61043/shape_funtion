@@ -162,3 +162,105 @@ def test_cli_demo(tmp_path, monkeypatch, capsys):
     assert main(["backtest", "--demo"]) == 0
     out = capsys.readouterr().out
     assert "樣本外R" in out and list((tmp_path / "backtest").glob("report_*.md"))
+
+
+# ---- 結構停損 -----------------------------------------------------------------
+from dataclasses import replace  # noqa: E402
+
+
+def _structure_bars():
+    """09:15 那根（第 3 根）是掃流動性的低點 19,900，訊號在第 5 根收完，第 6 根開盤 20,000 進場。"""
+    seq = [(20000, 20010, 19990, 20000), (20000, 20005, 19950, 19960), (19960, 19970, 19940, 19950),
+           (19950, 19960, 19900, 19955), (19955, 19980, 19945, 19975), (19975, 19995, 19960, 19990)]
+    seq += [(20000, 20005, 19995, 20000)] * 30
+    return day_bars("2026-12-15", seq)
+
+
+def test_stop_modes():
+    bars = _structure_bars()
+    ctx = bt.Context(bars, 3)
+    c = Candidate(True, 0, 3, 5, True, None, 5)
+    e = 6
+    buf = 0.3 * ctx.atr[e - 1]
+    pct = bt.stop_price(bars, c, e, bt.Config(), ctx)
+    assert pct == pytest.approx(20000 * (1 - 0.00375))
+    prev = bt.stop_price(bars, c, e, replace(bt.Config(), stop_mode="prev"), ctx)
+    assert prev == pytest.approx(bars[5].low - buf)  # 訊號那根的低點
+    sweep = bt.stop_price(bars, c, e, replace(bt.Config(), stop_mode="sweep"), ctx)
+    assert sweep == pytest.approx(19900 - buf)  # 掃流動性那根的低點
+    short = Candidate(False, 0, 3, 5, True, None, 5)
+    assert bt.stop_price(bars, short, e, replace(bt.Config(), stop_mode="sweep"), ctx) is None  # 停損在錯的一邊
+
+
+def test_sr_stop_uses_nearest_support_below():
+    bars = _structure_bars()
+    ctx = bt.Context(bars, 1)  # 轉折左右各 1 根：19,900 那根是已確認的轉折低點
+    cfg = replace(bt.Config(), stop_mode="sr", swing=1)
+    px = bt.stop_price(bars, Candidate(True, 0, 3, 5, True, None, 5), 6, cfg, ctx)
+    assert px is not None and px < 20000
+    supports = [p.price for p in ctx.known_pivots(5, high=False)] + list(ctx.levels.at(5).values())
+    nearest = max(x for x in supports if x < 20000 - 0.3 * ctx.atr[5])
+    assert px == pytest.approx(nearest - 0.3 * ctx.atr[5])
+
+
+def test_r_is_normalised_to_stop_distance():
+    bars = _structure_bars()
+    cfg = replace(bt.Config(), stop_mode="sweep")
+    seq = list(bars[:6]) + [Bar(bars[6].time, 20000, 20005, 19850, 19860, 100)] + list(bars[7:])  # 進場那根打到停損
+    t = bt.simulate(seq, [Candidate(True, 0, 3, 5, True, None, 5)], "E", (True, False, False), cfg)
+    assert len(t) == 1 and t[0].reason == "STOP"
+    assert t[0].r == pytest.approx(-1.0, abs=1e-3)  # 停損遠近不同，打到都是 −1R
+    assert t[0].gross_r == pytest.approx(-1.0 + t[0].cost_frac, abs=1e-3)
+    assert 0 < t[0].cost_frac < 1 and t[0].stop_pts > 100
+
+
+def test_max_cost_filter_skips_tight_stops():
+    bars = _structure_bars()
+    c = [Candidate(True, 0, 3, 5, True, None, 5)]
+    prev = replace(bt.Config(), stop_mode="prev")
+    (t,) = bt.simulate(bars, c, "E", (True, False, False), prev)
+    assert bt.simulate(bars, c, "E", (True, False, False), replace(prev, max_cost_frac=t.cost_frac - 0.01)) == []
+    assert len(bt.simulate(bars, c, "E", (True, False, False), replace(prev, max_cost_frac=t.cost_frac + 0.01))) == 1
+
+
+def test_liquidity_target_is_nearest_far_enough():
+    bars = _structure_bars()
+    ctx = bt.Context(bars, 3)
+    c = Candidate(True, 0, 3, 5, True, None, 5)
+    cfg = replace(bt.Config(), target_mode="liq")
+    one_r = 1.0
+    px = bt.target_price(bars, c, 6, one_r, cfg, ctx)
+    if px is not None:
+        assert (cfg.lev * (px / 20000 - 1) * 100 - cfg.cost) / one_r >= cfg.min_rr
+    assert bt.target_price(bars, c, 6, one_r, replace(cfg, min_rr=50), ctx) is None  # 沒有夠遠的流動性 → 不做
+
+
+def test_random_entries_have_no_edge_before_costs():
+    """隨機進場在隨機漫步上，不管哪種停損停利，毛期望值都應接近 0（檢查模擬沒有偏差）。"""
+    import random
+    import statistics
+
+    bars = resample(generate_minutes(datetime(2026, 12, 11, 13, 40, tzinfo=TAIPEI), days=150, seed=21), 10)
+    rng = random.Random(1)
+    cands = [Candidate(rng.random() < 0.5, i - 8, i - 3, i, True, None, i) for i in range(20, len(bars) - 20, 3)]
+    ctx = bt.Context(bars, 3)
+    for s, t in bt.GRID:
+        trades = bt.simulate(bars, cands, "E", (False, False, False), replace(bt.Config(), stop_mode=s, target_mode=t), ctx)
+        g = [x.gross_r for x in trades]
+        assert len(g) > 150
+        assert abs(statistics.mean(g)) < 3 * statistics.pstdev(g) / len(g) ** 0.5 + 0.05
+        assert statistics.mean(x.r for x in trades) < statistics.mean(g)  # 扣成本一定比較差
+
+
+def test_grid_and_cli(demo_bars, tmp_path, monkeypatch, capsys):
+    results = bt.run_grid(demo_bars, bt.Config())
+    assert len(results) == 8 and len({r["label"] for r in results}) == 8
+    md = bt.grid_markdown(results, bt.Config())
+    assert "總表" in md and "掃流動性那根" in md
+    from txchart.cli import main
+
+    monkeypatch.setenv("TXCHART_HOME", str(tmp_path))
+    assert main(["backtest", "--demo", "--grid"]) == 0
+    assert "毛期望值R" in capsys.readouterr().out
+    assert list((tmp_path / "backtest").glob("grid_*.md"))
+    assert main(["backtest", "--demo", "--stop", "sweep", "--target", "liq", "--max-cost", "0.3"]) == 0
