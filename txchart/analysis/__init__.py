@@ -10,7 +10,7 @@ from dataclasses import asdict, dataclass
 from typing import Any
 
 from ..models import Bar
-from . import fibonacci, fvg, liquidity, order_blocks, patterns, premium_discount, sr_zones, structure, vwap
+from . import confluence, fibonacci, fvg, liquidity, order_blocks, patterns, premium_discount, sr_zones, structure, vwap
 from .shapes import Shape
 
 
@@ -104,6 +104,17 @@ MODULES: dict[str, Module] = {
             Param("band1", "內通道（σ 倍數）", "float", 1.0, 0.0, 4.0, 0.5, "0 = 不顯示"),
             Param("band2", "外通道（σ 倍數）", "float", 2.0, 0.0, 4.0, 0.5, "0 = 不顯示"),
             Param("or_minutes", "開盤區間（分鐘）", "int", 30, 0, 120, 5, "0 = 不顯示"),
+        )),
+        Module("conf", "背離組合", confluence.shapes, (
+            Param("rsi_period", "RSI 週期", "int", 14, 2, 50, 1, "建議與 RSI 副圖相同"),
+            Param("swing", "轉折判定 K 數", "int", 3, 2, 10, 1, "背離的兩個轉折左右各幾根；越大訊號越少、越晚出現"),
+            Param("need_sweep", "要求掃流動性", "bool", True, help="第二個低點刺破第一個低點、收盤又收回（頂背離鏡像）"),
+            Param("need_level", "要求關鍵價位", "bool", True,
+                  help="第二個低點碰到前一盤高低、前日日盤高低、開盤區間高低或 VWAP ±2σ"),
+            Param("tolerance_atr", "關鍵價位容許（ATR 倍數）", "float", 0.25, 0.05, 1.0, 0.05),
+            Param("need_choch", "要求 CHoCH 確認", "bool", True, help="背離確認後，收盤站上低點後的反彈高點（頂背離：跌破回落低點）才標"),
+            Param("choch_wait", "CHoCH 最多等幾根", "int", 6, 1, 30, 1),
+            Param("max_signals", "最多顯示幾個", "int", 8, 1, 30, 1),
         )),
         Module("fib", "斐波那契", fibonacci.shapes, (
             Param("lookback", "波段範圍（K 數）", "int", 120, 20, 1000, 10, "在最近幾根 K 內找最高與最低點"),
