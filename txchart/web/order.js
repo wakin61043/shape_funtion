@@ -1,4 +1,4 @@
-/* 下單匣：輸入價格與張數，顯示總金額、2% 停利價、1% 停損價（計算在程式端 /api/order/quote）。不會下單。 */
+/* 下單匣：選做多／做空、輸入價格與張數，顯示總金額、2% 停利價、1% 停損價（計算在程式端 /api/order/quote）。不會下單。 */
 (() => {
   const $ = (id) => document.getElementById(id);
   const fmt = (n) => Math.round(n).toLocaleString('en-US');
@@ -23,11 +23,12 @@
   let timer = null, seq = 0;
   async function update() {
     const price = $('ob-price').value, lots = $('ob-lots').value;
+    const side = (document.querySelector('input[name="ob-side"]:checked') || {}).value || 'long';
     $('ob-msg').textContent = '';
     if (!(Number(price) > 0) || !(Number(lots) >= 1)) { clear(); return; }
     const mine = ++seq;
     try {
-      const res = await fetch(`/api/order/quote?price=${encodeURIComponent(price)}&lots=${encodeURIComponent(lots)}`);
+      const res = await fetch(`/api/order/quote?price=${encodeURIComponent(price)}&lots=${encodeURIComponent(lots)}&side=${side}`);
       const q = await res.json();
       if (mine !== seq) return;
       if (!res.ok) { clear(); $('ob-msg').textContent = q.error || '計算失敗'; return; }
@@ -39,4 +40,5 @@
     } catch (_) { if (mine === seq) { clear(); $('ob-msg').textContent = '連不到看盤程式'; } }
   }
   ['ob-price', 'ob-lots'].forEach((id) => $(id).addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(update, 120); }));
+  document.querySelectorAll('input[name="ob-side"]').forEach((e) => e.addEventListener('change', update));
 })();

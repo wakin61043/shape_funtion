@@ -30,16 +30,30 @@ def test_quote_30_dollars_5_lots():
     assert q["sl"] == 29.76 and q["sl_loss"] == 1466 and -net(3000, 2975, 5) > 1500
 
 
+def test_quote_short_30_dollars_5_lots():
+    q = quote("30", "5", "short")
+    assert q["total"] == 150_268  # 總金額與做多相同（證交稅都在賣出那邊）
+    # 做空停利往下：29.34 淨賺 3,033；29.35 只賺 2,983
+    assert q["tp"] == 29.34 and q["tp_net"] == 3033 and net(3000, 2935, 5, "short") < 3000
+    # 做空停損往上：30.24 虧 1,469；30.25 虧 1,519 超過 1,500
+    assert q["sl"] == 30.24 and q["sl_loss"] == 1469 and -net(3000, 3025, 5, "short") > 1500
+
+
 def test_quote_uses_0_05_ticks_above_50():
     q = quote(52.35, 2)
     assert round(q["tp"] * 100) % 5 == 0 and round(q["sl"] * 100) % 5 == 0
     assert q["tp_net"] >= q["amount"] * 0.02 and q["sl_loss"] <= q["amount"] * 0.01
 
 
-@pytest.mark.parametrize("price,lots", [("0", 1), ("30", 0), ("abc", 1), ("30", 1000)])
-def test_quote_rejects_bad_input(price, lots):
+    s = quote(52.35, 2, "short")
+    assert round(s["tp"] * 100) % 5 == 0 and round(s["sl"] * 100) % 5 == 0
+    assert s["tp"] < 52.35 < s["sl"]
+
+
+@pytest.mark.parametrize("price,lots,side", [("0", 1, "long"), ("30", 0, "long"), ("abc", 1, "long"), ("30", 1000, "long"), ("30", 1, "both")])
+def test_quote_rejects_bad_input(price, lots, side):
     with pytest.raises(ValueError):
-        quote(price, lots)
+        quote(price, lots, side)
 
 
 class Source:
@@ -59,6 +73,8 @@ def test_quote_api(tmp_path):
     try:
         with urllib.request.urlopen(server.url + "api/order/quote?price=30&lots=5") as r:
             assert json.load(r)["total"] == 150_268
+        with urllib.request.urlopen(server.url + "api/order/quote?price=30&lots=5&side=short") as r:
+            assert json.load(r)["tp"] == 29.34
         with pytest.raises(urllib.error.HTTPError) as e:
             urllib.request.urlopen(server.url + "api/order/quote?price=x&lots=5")
         assert e.value.code == 400

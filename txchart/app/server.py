@@ -8,7 +8,7 @@
 - GET /api/stream          Server-Sent Events：bars（只含變動的 K 棒）、reset、status、book、trades、tape
 - GET/POST /login          網頁版密碼登入（有設定 TXCHART_PASSWORD 時）
 - GET /healthz             健康檢查（雲端主機用，不需登入）
-- GET /api/order/quote?price=30&lots=5   下單匣：總金額、2% 停利價、1% 停損價（含手續費與證交稅）
+- GET /api/order/quote?price=30&lots=5&side=long|short   下單匣：總金額、2% 停利價、1% 停損價（含手續費與證交稅）
 
 桌面版只綁 127.0.0.1，外部連不進來；網頁版（txchart serve）對外開放時一定要設密碼。
 """
@@ -368,7 +368,7 @@ def make_handler(
             if url.path == "/api/order/quote":
                 q = parse_qs(url.query)
                 try:
-                    return self._json(order_quote(q.get("price", [""])[0], q.get("lots", [""])[0]))
+                    return self._json(order_quote(q.get("price", [""])[0], q.get("lots", [""])[0], q.get("side", ["long"])[0]))
                 except (ValueError, TypeError):
                     return self._json({"error": "請輸入正確的價格與張數"}, HTTPStatus.BAD_REQUEST)
             return super().do_GET()

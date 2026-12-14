@@ -58,6 +58,10 @@
   </aside>
   <aside id="orderbox" class="panel ob" hidden aria-label="下單匣">
     <div class="panel-head"><strong>下單匣・00631L</strong><button id="ob-close" class="link" type="button" aria-label="關閉">✕</button></div>
+    <div class="ob-side" role="radiogroup" aria-label="方向">
+      <label><input type="radio" name="ob-side" value="long" checked>做多<small>先買後賣</small></label>
+      <label><input type="radio" name="ob-side" value="short">做空<small>先賣後買</small></label>
+    </div>
     <div class="ob-grid">
       <label>價格<input id="ob-price" type="number" inputmode="decimal" step="0.01" min="0"></label>
       <label>張數<input id="ob-lots" type="number" inputmode="numeric" step="1" min="1"></label>

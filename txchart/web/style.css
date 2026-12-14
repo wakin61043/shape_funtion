@@ -337,6 +337,13 @@ input[type="checkbox"] { accent-color: var(--accent); }
   border-radius: 5px; padding: 8px 10px; font: inherit; font-size: 18px; font-variant-numeric: tabular-nums;
 }
 .ob input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ob-side { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; margin: 6px 0 12px; }
+.ob .ob-side label { position: relative; display: flex; align-items: baseline; justify-content: center; gap: 6px; padding: 9px 6px; cursor: pointer; color: var(--muted); font-size: 15px; font-weight: 600; }
+.ob-side small { font-size: 11px; font-weight: 400; }
+.ob-side input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.ob .ob-side label:has(input[value="long"]:checked) { background: var(--up); color: #fff; }
+.ob .ob-side label:has(input[value="short"]:checked) { background: var(--down); color: #fff; }
+.ob-side label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
 .ob-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 6px; }
 .ob-out { margin: 16px 0 0; display: grid; gap: 10px; }
 .ob-out > div { background: var(--hover); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
