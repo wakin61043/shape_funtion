@@ -5,6 +5,8 @@
      "tfs": [1, 5, 10, 15, 60, "D", "W", "M"],   # 上方要顯示哪些週期按鈕
      "daily_night": true,                        # 日週月 K 是否含夜盤（FITXN*1 全盤，預設含）
      "ma": [{"period": 5, "on": true, "color": "#f5c242", "width": 1}, ...],
+     "rsi": {"on": true, "period": 14, "upper": 70, "lower": 30, "color": "#b388ff", "width": 1,
+             "divergence": true, "pivot": 5},     # RSI 副圖：週期、超買超賣線、背離標記（轉折左右各 pivot 根）
      "theme": "dark",                            # 配色：dark（預設深色）、klein（克萊茵藍＋黃）、light（淺色）
      "drawings": [{"id": "d1", "type": "trend", "points": [{"t": 秒, "p": 價}, ...],
                    "color": "#4c8dff", "width": 1, "text": ""}, ...]}   # 手動繪圖，所有週期共用
@@ -39,6 +41,11 @@ MA_DEFAULTS = (
 )
 MA_PERIODS = tuple(m["period"] for m in MA_DEFAULTS)
 _COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+# RSI：數值欄位 → (預設, 最小, 最大)
+RSI_DEFAULTS = {"on": True, "period": 14, "upper": 70, "lower": 30, "color": "#b388ff", "width": 1,
+                "divergence": True, "pivot": 5}
+RSI_RANGES = {"period": (2, 50), "upper": (51, 95), "lower": (5, 49), "width": (1, 4), "pivot": (2, 10)}
 
 THEMES = ("dark", "klein", "light")
 # 繪圖種類與需要的點數
@@ -120,6 +127,23 @@ def normalize_ma(raw: Any) -> list[dict[str, Any]]:
     return out
 
 
+def normalize_rsi(raw: Any) -> dict[str, Any]:
+    raw = raw if isinstance(raw, dict) else {}
+    out: dict[str, Any] = {}
+    for key, (lo, hi) in RSI_RANGES.items():
+        try:
+            v = int(round(float(raw.get(key, RSI_DEFAULTS[key]))))
+        except (TypeError, ValueError):
+            v = RSI_DEFAULTS[key]
+        out[key] = v if lo <= v <= hi else RSI_DEFAULTS[key]
+    color = raw.get("color", RSI_DEFAULTS["color"])
+    out["color"] = color.lower() if isinstance(color, str) and _COLOR_RE.match(color) else RSI_DEFAULTS["color"]
+    for key in ("on", "divergence"):
+        v = raw.get(key, RSI_DEFAULTS[key])
+        out[key] = v if isinstance(v, bool) else RSI_DEFAULTS[key]
+    return {k: out[k] for k in RSI_DEFAULTS}
+
+
 def settings_path() -> Path:
     home = os.environ.get("TXCHART_HOME")
     base = Path(home) if home else Path.home() / ".txchart"
@@ -147,6 +171,7 @@ def normalize(raw: Any) -> dict[str, Any]:
         "tfs": tfs,
         "daily_night": bool(raw.get("daily_night", True)),
         "ma": normalize_ma(raw.get("ma")),
+        "rsi": normalize_rsi(raw.get("rsi")),
         "theme": raw.get("theme") if raw.get("theme") in THEMES else "dark",
         "drawings": normalize_drawings(raw.get("drawings")),
     }
@@ -190,6 +215,8 @@ class SettingsStore:
                     if isinstance(it, dict) and it.get("period") in current:
                         current[it["period"]].update(it)
                 merged["ma"] = list(current.values())
+            if isinstance(patch.get("rsi"), dict):
+                merged["rsi"].update(patch["rsi"])  # 只改有傳的欄位
             for key, values in (patch.get("params") or {}).items():
                 if key in merged["params"] and isinstance(values, dict):
                     merged["params"][key].update(values)
