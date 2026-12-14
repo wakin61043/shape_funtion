@@ -8,7 +8,7 @@
 - GET /api/stream          Server-Sent Events：bars（只含變動的 K 棒）、reset、status、book、trades、tape
 - GET/POST /login          網頁版密碼登入（有設定 TXCHART_PASSWORD 時）
 - GET /healthz             健康檢查（雲端主機用，不需登入）
-- /api/order/...           下單匣（00631L 當沖紀律）：GET state、journal、export.csv；POST plan、config、day、enter、exit、delete
+- GET /api/order/quote?price=30&lots=5&side=long|short   下單匣：總金額、2% 停利價、1% 停損價（含手續費與證交稅）
 
 桌面版只綁 127.0.0.1，外部連不進來；網頁版（txchart serve）對外開放時一定要設密碼。
 """
@@ -29,7 +29,7 @@ from urllib.parse import parse_qs, urlparse
 
 from ..analysis import MODULES, run as run_analysis
 from ..analysis.shapes import Box, HLine, Marker, Polyline, Text
-from ..discipline import DisciplineStore
+from ..orderbox import quote as order_quote
 from ..models import Bar
 from ..sessions import PERIODS, parse_tf
 from ..settings import SettingsStore
@@ -261,10 +261,8 @@ def make_handler(
     settings: SettingsStore,
     overlays: OverlayCache,
     auth: Auth | None = None,
-    discipline: DisciplineStore | None = None,
 ):
     auth = auth or Auth(None)
-    discipline = discipline or DisciplineStore()
 
     class Handler(SimpleHTTPRequestHandler):
         extensions_map = {**SimpleHTTPRequestHandler.extensions_map, ".webmanifest": "application/manifest+json"}
@@ -367,19 +365,12 @@ def make_handler(
                 return self._json(tape.snapshot() if tape is not None else {"book": None, "trades": []})
             if url.path == "/api/stream":
                 return self._stream()
-            if url.path == "/api/order/state":
-                return self._json(discipline.state())
-            if url.path == "/api/order/journal":
-                return self._json(discipline.journal(parse_qs(url.query).get("scope", ["month"])[0]))
-            if url.path == "/api/order/export.csv":
-                body = discipline.csv().encode("utf-8")
-                self.send_response(HTTPStatus.OK)
-                self.send_header("Content-Type", "text/csv; charset=utf-8")
-                self.send_header("Content-Disposition", 'attachment; filename="00631L_journal.csv"')
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-                return None
+            if url.path == "/api/order/quote":
+                q = parse_qs(url.query)
+                try:
+                    return self._json(order_quote(q.get("price", [""])[0], q.get("lots", [""])[0], q.get("side", ["long"])[0]))
+                except (ValueError, TypeError):
+                    return self._json({"error": "請輸入正確的價格與張數"}, HTTPStatus.BAD_REQUEST)
             return super().do_GET()
 
         def do_POST(self):  # noqa: N802
@@ -404,27 +395,7 @@ def make_handler(
                 return self._json(result)
             if url.path == "/api/settings/reset":
                 return self._json(settings.reset_module(str(body.get("module", ""))))
-            if url.path.startswith("/api/order/"):
-                return self._order(url.path.removeprefix("/api/order/"), body if isinstance(body, dict) else {})
             return self._json({"error": "找不到"}, HTTPStatus.NOT_FOUND)
-
-        def _order(self, action: str, body: dict) -> None:
-            actions = {
-                "plan": discipline.gate,
-                "config": discipline.update_cfg,
-                "day": discipline.save_day,
-                "enter": discipline.enter,
-                "exit": discipline.exit,
-                "delete": lambda b: discipline.delete(str(b.get("id", ""))),
-            }
-            if action not in actions:
-                return self._json({"error": "找不到"}, HTTPStatus.NOT_FOUND)
-            try:
-                return self._json(actions[action](body))
-            except ValueError as exc:
-                return self._json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
-            except OSError:
-                return self._json({"error": "紀錄存檔失敗，請檢查磁碟空間或權限"}, HTTPStatus.INTERNAL_SERVER_ERROR)
 
         def _stream(self) -> None:
             self.send_response(HTTPStatus.OK)
@@ -461,16 +432,14 @@ class ChartServer:
         settings: SettingsStore | None = None,
         password: str | None = None,
         fallback_port: bool = True,
-        discipline: DisciplineStore | None = None,
     ):
         self.source = source
         self.settings = settings or SettingsStore()
-        self.discipline = discipline or DisciplineStore()
         self.broadcaster = Broadcaster(source)
         self.overlays = OverlayCache(source.store, self.settings)
         source.store.set_daily_night(self.settings.get()["daily_night"])
         self.auth = Auth(password)
-        handler = make_handler(source, self.broadcaster, self.settings, self.overlays, self.auth, self.discipline)
+        handler = make_handler(source, self.broadcaster, self.settings, self.overlays, self.auth)
         try:
             self.httpd = ThreadingHTTPServer((host, port), handler)
         except OSError:
