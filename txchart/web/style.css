@@ -357,3 +357,8 @@ input[type="checkbox"] { accent-color: var(--accent); }
   .ob-narrow { display: inline; }
   .ob input { font-size: 18px; }
 }
+
+/* ---- RSI 設定 --------------------------------------------------------------- */
+.rsi-style { display: inline-flex; gap: 6px; align-items: center; }
+.rsi-style input[type="color"] { width: 36px; height: 24px; padding: 0; border: 1px solid var(--line); background: none; }
+.mod-head label:has(#rsi-on) { display: flex; gap: 6px; align-items: center; font-weight: 600; cursor: pointer; }
