@@ -38,6 +38,7 @@
   <div class="tools">
     <button id="draw-toggle" class="gear" type="button" aria-controls="drawbar" aria-pressed="false" title="繪圖工具">✏<span class="wide"> 繪圖</span></button>
     <button id="side-toggle" class="gear" type="button" aria-controls="side" aria-pressed="false" title="最佳五檔／成交明細">▤<span class="wide"> 五檔明細</span></button>
+    <button id="ob-open" class="gear ob-chip" type="button" aria-controls="orderbox" aria-expanded="false" title="00631L 當沖下單匣"><span id="ob-dot" class="ob-dot"></span><span class="wide">下單匣 </span><span class="ob-narrow">下單</span><span id="ob-chip" class="ob-chip-st">載入中</span></button>
     <button id="gear" class="gear" type="button" aria-controls="panel" aria-expanded="false">⚙<span class="wide"> 分析設定</span></button>
   </div>
   <div class="status"><span id="dot" class="dot"></span><span id="state">連線中</span><span id="clock" class="clock"></span></div>
@@ -54,6 +55,97 @@
     <div id="panel-general"></div>
     <div id="panel-body"></div>
     <p class="panel-note">修改會自動儲存，所有週期共用，下次開啟沿用。</p>
+  </aside>
+  <aside id="orderbox" class="panel ob" hidden aria-label="下單匣">
+    <div class="panel-head"><strong>下單匣・00631L 當沖</strong><button id="ob-close" class="link" type="button" aria-label="關閉">✕</button></div>
+    <div id="ob-state" class="ob-state"></div>
+    <p id="ob-ephemeral" class="ob-warn" hidden>這台主機在雲端（Render），重啟或重新部署時紀錄會被清空。要長期記錄，請用自己電腦常駐的方式，或每天下載 CSV。</p>
+    <nav class="ob-tabs" role="tablist" aria-label="下單匣分頁">
+      <button type="button" role="tab" data-tab="gate" aria-selected="true">下單</button>
+      <button type="button" role="tab" data-tab="pos" aria-selected="false">持倉</button>
+      <button type="button" role="tab" data-tab="pre" aria-selected="false">盤前</button>
+      <button type="button" role="tab" data-tab="log" aria-selected="false">日誌</button>
+      <button type="button" role="tab" data-tab="cfg" aria-selected="false">規則</button>
+    </nav>
+    <section data-pane="gate" class="ob-pane">
+      <div class="ob-row">
+        <div class="seg" role="radiogroup" aria-label="實單或模擬"><label><input type="radio" name="ob-mode" value="real" checked>實單</label><label><input type="radio" name="ob-mode" value="sim">模擬</label></div>
+        <div class="seg" role="radiogroup" aria-label="方向"><label><input type="radio" name="ob-side" value="long" checked>先買後賣</label><label><input type="radio" name="ob-side" value="short">先賣後買</label></div>
+      </div>
+      <div class="ob-grid">
+        <label>策略<select id="ob-strategy"></select></label>
+        <label>預計進場價<input id="ob-entry" type="number" inputmode="decimal" step="0.01" min="0"></label>
+      </div>
+      <label class="ob-full">訊號依據 <button id="ob-sigbar" class="link" type="button">帶入最後一根已收完的台指 5 分K</button><input id="ob-signal" placeholder="例如：09:25 收在開盤區間高點上、站上 VWAP"></label>
+      <div class="ob-big"><div><span>可做張數</span><b id="ob-lots">—</b></div><div id="ob-verdict" class="ob-verdict no">不能下單</div></div>
+      <dl id="ob-kv" class="ob-kv"></dl>
+      <p id="ob-budget" class="ob-note"></p>
+      <h4>自動檢查</h4>
+      <ul id="ob-auto" class="ob-checks"></ul>
+      <h4>下單前自己確認</h4>
+      <div id="ob-manual"></div>
+      <h4>成交後記錄</h4>
+      <div class="ob-grid">
+        <label>實際成交價<input id="ob-fill" type="number" inputmode="decimal" step="0.01" min="0"></label>
+        <label>實際張數<input id="ob-fill-lots" type="number" inputmode="numeric" step="1" min="1"></label>
+      </div>
+      <div class="ob-actions"><button id="ob-enter" class="ob-btn" type="button" disabled>記錄進場</button><button id="ob-viol" class="ob-btn ghost" type="button">已在閘門外下單（違規補登）</button></div>
+      <p id="ob-msg" class="ob-msg" role="status"></p>
+    </section>
+    <section data-pane="pos" class="ob-pane" hidden>
+      <p id="ob-nopos" class="ob-note">目前沒有持倉。</p>
+      <div id="ob-posbox" hidden>
+        <p id="ob-poshead" class="ob-poshead"></p>
+        <div class="ob-levels"><div class="s"><span>停損</span><b id="ob-pstop"></b></div><div><span>進場</span><b id="ob-pen"></b></div><div><span>停利</span><b id="ob-ptp"></b></div></div>
+        <p id="ob-posclock" class="ob-warn"></p>
+        <div class="ob-grid">
+          <label>出場價<input id="ob-xpx" type="number" inputmode="decimal" step="0.01" min="0"></label>
+          <label>出場時間<input id="ob-xtime" type="time"></label>
+        </div>
+        <label class="ob-full">出場原因<select id="ob-xwhy"></select></label>
+        <label class="ob-full">備註<input id="ob-xnote" placeholder="這筆學到什麼"></label>
+        <h4>誠實勾選：這筆有沒有違規</h4>
+        <div id="ob-xviol"></div>
+        <p class="ob-note">出場價比停損差超過 2 檔、或超過出清時間，系統會自動記為違規。</p>
+        <div class="ob-actions"><button id="ob-exit" class="ob-btn" type="button">記錄出場</button></div>
+        <p id="ob-xmsg" class="ob-msg" role="status"></p>
+      </div>
+    </section>
+    <section data-pane="pre" class="ob-pane" hidden>
+      <p class="ob-note">08:30 前完成。今天的風險額度只看盤前淨值，盤中賺到的錢不會讓你多虧一點。</p>
+      <div id="ob-prewarn"></div>
+      <label class="ob-full">今天盤前淨值（元）<input id="ob-eq" type="number" inputmode="numeric" step="1000" min="0"></label>
+      <p id="ob-eqhint" class="ob-note"></p>
+      <label class="ob-full">盤勢判斷<select id="ob-regime"></select></label>
+      <label class="ob-full">今天的事件<input id="ob-events" placeholder="例如 CPI 20:30、台積電法說"></label>
+      <label class="ob-full">支撐壓力表<textarea id="ob-levels" rows="3" placeholder="壓力：&#10;支撐："></textarea></label>
+      <label class="ob-chk"><input type="checkbox" id="ob-c1">看過夜盤、美股與費半收盤</label>
+      <label class="ob-chk"><input type="checkbox" id="ob-c2">確認 00631L 今天可以現沖、沒有被列處置</label>
+      <div class="ob-actions"><button id="ob-presave" class="ob-btn" type="button">完成盤前，開始今天</button></div>
+      <p id="ob-premsg" class="ob-msg" role="status"></p>
+    </section>
+    <section data-pane="log" class="ob-pane" hidden>
+      <div class="ob-row"><div class="seg" role="radiogroup" aria-label="範圍"><label><input type="radio" name="ob-scope" value="week">本週</label><label><input type="radio" name="ob-scope" value="month" checked>本月</label><label><input type="radio" name="ob-scope" value="all">全部</label><label><input type="radio" name="ob-scope" value="sim">模擬</label></div><a class="link" href="/api/order/export.csv" download>下載 CSV</a></div>
+      <div id="ob-stats" class="ob-stats"></div>
+      <h4>紀律四象限</h4>
+      <p class="ob-note">「違規・賺」最危險，它會讓你相信扛單有用。</p>
+      <div id="ob-quad" class="ob-quad"></div>
+      <h4>每日淨損益（實單，最近 20 個交易日）</h4>
+      <div id="ob-days"></div>
+      <h4>交易紀錄</h4>
+      <div id="ob-rows"></div>
+      <label class="ob-full">今天的檢討<textarea id="ob-review" rows="3" placeholder="照規則嗎？哪裡想違規？明天要注意什麼？"></textarea></label>
+      <div class="ob-actions"><button id="ob-revsave" class="ob-btn ghost" type="button">儲存檢討</button></div>
+      <p id="ob-revmsg" class="ob-msg" role="status"></p>
+    </section>
+    <section data-pane="cfg" class="ob-pane" hidden>
+      <ol id="ob-rules" class="ob-rules"></ol>
+      <div id="ob-cfg" class="ob-cfg"></div>
+      <label class="ob-chk"><input type="checkbox" id="ob-caplock">風險只用「本金基準」與「盤前淨值」較小的那個計算（賺錢不加大風險）</label>
+      <div class="ob-actions"><button id="ob-cfgsave" class="ob-btn" type="button">儲存設定</button></div>
+      <p id="ob-cfgmsg" class="ob-msg" role="status"></p>
+      <p class="ob-note">紀錄存在 %USERPROFILE%\.txchart\discipline.json。費率依 2026 年 11 月制度：手續費 0.1425% × 折數；00631L 賣出證交稅 0.1%；ETF 跳動單位 50 元以下 0.01、以上 0.05。每月第三個週三為台指期結算日，系統自動把不開新倉時間提前到 13:00。只算數與把關，不會下單，也不是買賣建議。</p>
+    </section>
   </aside>
  </div>
  <div id="split-side" class="splitter split-v" role="separator" aria-orientation="vertical" aria-label="調整右側欄寬度" hidden></div>
@@ -79,6 +171,7 @@
 <script src="ma.js"></script>
 <script src="depth.js"></script>
 <script src="draw.js"></script>
+<script src="order.js"></script>
 <script>
   // 網頁版：註冊 service worker，手機才能「加到主畫面」當 App 開
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('/sw.js');
