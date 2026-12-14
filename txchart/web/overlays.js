@@ -13,6 +13,8 @@
     'fib-leg': { stroke: 'rgba(154,164,178,0.45)', text: '#9aa4b2' },
     'pat-bull': { stroke: '#ff7a7f', text: '#ff7a7f' },
     'pat-bear': { stroke: '#4fd18b', text: '#4fd18b' },
+    'conf-bull': { stroke: '#ff4d6d', text: '#ff4d6d' },
+    'conf-bear': { stroke: '#1fd17f', text: '#1fd17f' },
     // 破壞塊：顏色依新角色（支撐紅、壓力綠），斜線感用較淡的填色區分
     'bb-bull': { stroke: 'rgba(229,72,77,0.6)', fill: 'rgba(229,72,77,0.06)', text: '#ff8a8e', dash: [6, 3] },
     'bb-bear': { stroke: 'rgba(47,163,107,0.6)', fill: 'rgba(47,163,107,0.06)', text: '#5fd39a', dash: [6, 3] },

@@ -5,6 +5,7 @@
     txchart watch --tf 5             即時顯示指定週期的 K 棒更新
     txchart app                      開啟看盤視窗（--demo 不需金鑰）
     txchart serve                    網頁版伺服器（雲端主機或讓手機連線，需設定 TXCHART_PASSWORD）
+    txchart backtest --tf 10         背離組合回測（台指期 K → 00631L 當沖），--demo 不需金鑰
 """
 
 from __future__ import annotations
@@ -304,6 +305,48 @@ def cmd_startup(args) -> int:
     return 0
 
 
+def _txchart_home():
+    from pathlib import Path
+
+    home = os.environ.get("TXCHART_HOME")
+    return Path(home) if home else Path.home() / ".txchart"
+
+
+def cmd_backtest(args) -> int:
+    from datetime import date, timedelta
+
+    from . import backtest as bt
+
+    cfg = bt.Config(
+        tf=args.tf, lev=args.lev, etf_sl=args.sl, etf_tp=args.tp, cost=args.cost, rsi_period=args.rsi,
+        swing=args.swing, tolerance_atr=args.tolerance, choch_wait=args.choch_wait, oos_frac=args.oos,
+    )
+    end = date.fromisoformat(args.end) if args.end else date.today()
+    start = date.fromisoformat(args.start) if args.start else end - timedelta(days=730)
+    if args.demo:
+        from .demo import generate_minutes
+
+        print("示範資料（隨機漫步，不代表真實行情），只用來確認程式能跑")
+        bars = resample(generate_minutes(datetime.now(TAIPEI), days=min((end - start).days, 120), seed=11), args.tf)
+    else:
+        try:
+            gw = FugleGateway(get_api_key())
+        except ConfigError as exc:
+            print(exc, file=sys.stderr)
+            return 2
+        print(f"下載台指期 {args.tf} 分 K：{start} ～ {end}（已下載過的月份會用快取）…")
+        bars = bt.load_bars(gw, start, end, args.tf, cache_dir=_txchart_home() / "cache")
+    if len(bars) < 200:
+        print("資料太少，無法回測", file=sys.stderr)
+        return 1
+    result = bt.run(bars, cfg)
+    print()
+    bt.print_table(result)
+    md, trades = bt.write_outputs(result, cfg, _txchart_home() / "backtest")
+    print(f"\n報告：{md}\n交易明細：{trades}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="txchart", description="台指期資料層工具")
     parser.add_argument("-v", "--verbose", action="store_true")
@@ -326,6 +369,20 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--host", default="0.0.0.0", help="預設 0.0.0.0（對外開放）；127.0.0.1 只限本機")
     p.add_argument("--port", type=int, default=int(os.environ.get("PORT") or 8765), help="預設讀環境變數 PORT，否則 8765")
     p.add_argument("--window", action="store_true", help="同時在這台電腦開看盤視窗（關掉視窗伺服器照常運作）")
+    p = sub.add_parser("backtest", help="背離組合回測（台指期 K → 00631L 當沖）")
+    p.add_argument("--tf", type=int, choices=(5, 10, 15, 60), default=10, help="K 線週期（分），預設 10")
+    p.add_argument("--start", help="開始日期 YYYY-MM-DD，預設兩年前")
+    p.add_argument("--end", help="結束日期 YYYY-MM-DD，預設今天")
+    p.add_argument("--demo", action="store_true", help="用隨機資料確認程式能跑，不需要 API 金鑰")
+    p.add_argument("--rsi", type=int, default=14, help="RSI 週期")
+    p.add_argument("--swing", type=int, default=3, help="背離轉折左右各幾根")
+    p.add_argument("--tolerance", type=float, default=0.25, help="關鍵價位容許（ATR 倍數）")
+    p.add_argument("--choch-wait", type=int, default=6, help="CHoCH 最多等幾根")
+    p.add_argument("--sl", type=float, default=1.0, help="00631L 停損 %%（含費用）")
+    p.add_argument("--tp", type=float, default=2.0, help="00631L 停利 %%（扣費用）")
+    p.add_argument("--cost", type=float, default=0.25, help="00631L 一趟來回成本 %%（手續費、證交稅、滑價）")
+    p.add_argument("--lev", type=float, default=2.0, help="00631L 對台指期的倍數")
+    p.add_argument("--oos", type=float, default=0.3, help="最後多少比例的交易日當樣本外")
     p = sub.add_parser("startup", help="Windows：設定開機自動啟動網頁版（--remove 取消）")
     p.add_argument("--remove", action="store_true")
     argv = sys.argv[1:] if argv is None else argv
@@ -343,6 +400,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_serve(args)
     if args.cmd == "startup":
         return cmd_startup(args)
+    if args.cmd == "backtest":
+        return cmd_backtest(args)
     try:
         gw = FugleGateway(get_api_key())
     except ConfigError as exc:
