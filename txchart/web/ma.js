@@ -4,7 +4,9 @@
   const tx = window.txchart;
   const { chart, LWC } = tx;
 
-  const TF_LABEL = { 1: '1分', 5: '5分', 10: '10分', 15: '15分', 60: '60分', D: '日K', W: '週K', M: '月K' };
+  const TF_LABEL = {
+    1: '1分', 5: '5分', 10: '10分', 15: '15分', 30: '30分', 60: '60分', 240: '240分', D: '日K', W: '週K', M: '月K',
+  };
   let settings = null;
   let arr = []; // 目前週期的 K 棒，依時間排序
   const index = new Map(); // time → arr 索引
@@ -124,7 +126,7 @@
     tfSec.append(el('div', { className: 'mod-head' }, el('strong', { textContent: 'K 線週期' })));
     const chips = el('div', { className: 'tf-chips' });
     const shown = new Set(settings.tfs.map(String));
-    for (const key of Object.keys(TF_LABEL)) { // 數字鍵會先依大小排，剛好是 1、5…60、D、W、M
+    for (const key of Object.keys(TF_LABEL)) { // 數字鍵會先依大小排，剛好是 1、5…240、D、W、M
       const cb = check(shown.has(key), (on, input) => {
         const next = Object.keys(TF_LABEL).filter((k) => (k === key ? on : shown.has(k)));
         if (!next.length) { input.checked = true; return; } // 至少留一個

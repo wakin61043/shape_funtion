@@ -2,7 +2,8 @@
 
 富果限制單次查詢要小於一年，日盤日 K 從 2010 年起、夜盤從 2017-05-16 起。
 第一次會分年下載（約 27 次查詢），之後存在 ~/.txchart/daily_history.json，
-下次啟動只補最近兩週，避免每次開程式都重抓十幾年的資料。
+下次啟動只補最近兩週，避免每次開程式都重抓十幾年的資料；
+之前因查詢太頻繁等原因漏掉的區間（相隔超過 15 天的洞）也會自動重抓補齊。
 """
 
 from __future__ import annotations
@@ -71,20 +72,38 @@ def _fetch(gw, session: Session, start: date, end: date, retries: int = 3) -> li
     return []
 
 
+GAP_DAYS = 15  # 台指期最長連假（春節）約 10 天；兩根日 K 相隔超過這麼久，視為之前下載失敗留下的洞
+
+
+def missing_ranges(dates, first: date, today: date) -> list[tuple[date, date]]:
+    """要向富果下載的區間：快取開頭之前、中間的洞、以及最近兩週（可能還不完整）。"""
+    if not dates:
+        return [(first, today)]
+    days = sorted(dates)
+    out: list[tuple[date, date]] = []
+    if days[0] - first > timedelta(days=GAP_DAYS):
+        out.append((first, days[0] - timedelta(days=1)))
+    for a, b in zip(days, days[1:]):
+        if b - a > timedelta(days=GAP_DAYS):
+            out.append((a + timedelta(days=1), b - timedelta(days=1)))
+    out.append((max(days[-1] - timedelta(days=REFRESH_DAYS), first), today))
+    return out
+
+
 def load_daily_history(gw, path: Path | None = None, today: date | None = None) -> tuple[dict, dict]:
     """回傳 (日盤日 K, 夜盤日 K)，各為 date → Bar。"""
     path = path or cache_path()
     today = today or datetime.now(TAIPEI).date()
     data = _read_cache(path)
     for sess, bars in data.items():
-        start = max(max(bars) - timedelta(days=REFRESH_DAYS), FIRST[sess]) if bars else FIRST[sess]
-        cur = start
-        while cur <= today:
-            stop = min(cur + timedelta(days=CHUNK_DAYS - 1), today)
-            for b in _fetch(gw, sess, cur, stop):
-                d = b.time.date()
-                bars[d] = Bar(day_time(d), b.open, b.high, b.low, b.close, b.volume)
-            cur = stop + timedelta(days=1)
+        for start, end in missing_ranges(bars.keys(), FIRST[sess], today):
+            cur = start
+            while cur <= end:
+                stop = min(cur + timedelta(days=CHUNK_DAYS - 1), end)
+                for b in _fetch(gw, sess, cur, stop):
+                    d = b.time.date()
+                    bars[d] = Bar(day_time(d), b.open, b.high, b.low, b.close, b.volume)
+                cur = stop + timedelta(days=1)
         log.info("歷史日 K（%s）：%d 根", "日盤" if sess is Session.DAY else "夜盤", len(bars))
     _write_cache(path, data)
     return data[Session.DAY], data[Session.NIGHT]

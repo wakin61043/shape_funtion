@@ -6,10 +6,14 @@ import random
 import threading
 from datetime import datetime, timedelta
 
+from .aggregate import resample
 from .models import Bar
 from .sessions import TAIPEI, TIMEFRAMES, bucket_start, session_of
 from .store import CandleStore
 from .tape import MarketTape
+
+
+HISTORY_EXTRA_DAYS = 45
 
 
 def generate_minutes(end: datetime, days: int = 5, start_price: float = 23000.0, seed: int = 7) -> list[Bar]:
@@ -85,10 +89,16 @@ class DemoService:
             while now.weekday() >= 5:
                 now -= timedelta(days=1)
         self._clock = now
-        minutes = generate_minutes(now.replace(second=0, microsecond=0), self.history_days)
+        # 1 分 K 只放最近 history_days 天；更早的 HISTORY_EXTRA_DAYS 天當作「富果歷史 5 分 K」，
+        # 模擬正式版的兩段資料（往左拖可以分批載入更早的 K 棒）
+        span = self.history_days + HISTORY_EXTRA_DAYS
+        everything = generate_minutes(now.replace(second=0, microsecond=0), span)
+        cut = now - timedelta(days=self.history_days)
+        minutes = [b for b in everything if b.time >= cut]
         self.store.load_minutes(minutes)
-        if minutes:
-            self.store.set_daily_history(*generate_daily(minutes[0]))
+        self.store.set_intraday_history(resample([b for b in everything if b.time < cut], 5))
+        if everything:
+            self.store.set_daily_history(*generate_daily(everything[0]))
         threading.Thread(target=self._run, name="demo-ticks", daemon=True).start()
 
     def stop(self) -> None:

@@ -111,13 +111,31 @@
   }
 
   // ---- 載入與更新 -----------------------------------------------------------
+  // 歷史分 K 有兩年（5 分 K 約十萬根），一次只載入最後 PAGE 根；往左拖到接近最左邊時再載入更早的一批
+  const PAGE = 3000;
+  const PRELOAD = 300; // 畫面左緣離最早一根少於這麼多根時，先載入下一批
+  let hasMore = false;
+  let loadingOlder = false;
+  let loadSeq = 0; // 每次整批載入 +1，載入更早資料途中被整批重載時丟棄結果
+
   async function load(keepView = false) {
-    const range = keepView ? chart.timeScale().getVisibleLogicalRange() : null;
+    const ts = chart.timeScale();
+    const range = keepView && times.length ? ts.getVisibleLogicalRange() : null;
+    // 保持視角：記住畫面左緣是哪根 K、是否貼著最新一根，重載後（根數可能不同）對回同一個位置
+    let anchor = null;
+    if (range) {
+      const i = Math.min(Math.max(Math.floor(range.from), 0), times.length - 1);
+      anchor = { time: times[i], frac: range.from - i, width: range.to - range.from,
+                 atEnd: range.to >= times.length - 1, fromEnd: times.length - range.from };
+    }
     const want = tf;
-    const res = await fetch(`/api/bars?tf=${tf}`);
+    const seq = ++loadSeq;
+    const limit = keepView ? Math.max(PAGE, times.length) : PAGE; // 已往左載入的部分保留
+    const res = await fetch(`/api/bars?tf=${tf}&limit=${limit}`);
     if (needLogin(res)) return;
-    const { bars } = await res.json();
-    if (want !== tf) return; // 載入途中又切換了週期
+    const { bars, more } = await res.json();
+    if (want !== tf || seq !== loadSeq) return; // 載入途中又切換了週期
+    hasMore = !!more;
     chart.applyOptions({ timeScale: { timeVisible: !isPeriod() } });
     barsByTime.clear();
     bars.forEach((b) => barsByTime.set(b.time, b));
@@ -126,16 +144,58 @@
     volume.setData(bars.map(volPoint));
     lastBar = bars[bars.length - 1] || null;
     document.getElementById('empty').hidden = bars.length > 0;
-    if (range) chart.timeScale().setVisibleLogicalRange(range);
-    else if (bars.length) chart.timeScale().setVisibleLogicalRange({ from: bars.length - visibleBars(), to: bars.length + 6 });
+    if (anchor && bars.length) {
+      let from;
+      if (anchor.atEnd) from = bars.length - anchor.fromEnd;
+      else {
+        const j = times.findIndex((t) => t >= anchor.time);
+        from = (j < 0 ? bars.length - 1 : j) + anchor.frac;
+      }
+      ts.setVisibleLogicalRange({ from, to: from + anchor.width });
+    } else if (bars.length) ts.setVisibleLogicalRange({ from: bars.length - visibleBars(), to: bars.length + 6 });
     showLegend(lastBar);
     showQuote(lastBar);
     window.txchart.onReload.forEach((fn) => fn(tf, bars));
+    maybeLoadOlder();
   }
+
+  // 往左拖：接到更早的 K 棒，畫面停在原來那幾根上
+  async function loadOlder() {
+    if (!hasMore || loadingOlder || !times.length) return;
+    loadingOlder = true;
+    const want = tf, seq = loadSeq, first = times[0];
+    try {
+      const res = await fetch(`/api/bars?tf=${tf}&limit=${PAGE}&before=${first}`);
+      if (needLogin(res)) return;
+      const { bars: older, more } = await res.json();
+      if (want !== tf || seq !== loadSeq || times[0] !== first) return;
+      hasMore = !!more;
+      const add = older.filter((b) => b.time < first && !barsByTime.has(b.time));
+      if (!add.length) return;
+      const range = chart.timeScale().getVisibleLogicalRange();
+      add.forEach((b) => barsByTime.set(b.time, b));
+      const all = window.txchart.bars();
+      times = all.map((b) => b.time);
+      candles.setData(all);
+      volume.setData(all.map(volPoint));
+      if (range) chart.timeScale().setVisibleLogicalRange({ from: range.from + add.length, to: range.to + add.length });
+      window.txchart.onReload.forEach((fn) => fn(tf, all));
+    } catch (_) {
+      // 網路暫時失敗：下次拖動再試
+    } finally {
+      loadingOlder = false;
+    }
+    maybeLoadOlder();
+  }
+  function maybeLoadOlder() {
+    const r = chart.timeScale().getVisibleLogicalRange();
+    if (r && hasMore && r.from < PRELOAD) loadOlder();
+  }
+  chart.timeScale().subscribeVisibleLogicalRangeChange(maybeLoadOlder);
 
   async function loadPrevClose() {
     try {
-      const res = await fetch('/api/bars?tf=1');
+      const res = await fetch('/api/bars?tf=1&limit=3000');
       prevClose = computePrevClose((await res.json()).bars);
       showQuote(lastBar);
     } catch (_) {}
@@ -185,7 +245,7 @@
   }
   document.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
-    // 數字鍵 1～8 依序切換畫面上顯示的週期
+    // 數字鍵 1～9 依序切換畫面上顯示的週期
     const shown = tfBtns.filter((b) => !b.hidden);
     const i = Number(e.key) - 1;
     if (i >= 0 && i < shown.length) selectTf(parseTf(shown[i].dataset.tf));
@@ -220,9 +280,10 @@
     es.addEventListener('open', () => { if (connectedOnce) load(true); connectedOnce = true; });
     es.addEventListener('bars', (e) => applyBars(JSON.parse(e.data)));
     es.addEventListener('reset', (e) => {
-      const only = JSON.parse(e.data || '{}').tfs; // 只有日週月 K 重算時，看分 K 的畫面不必重載
+      // 只有部分週期重算（日週月 K、或歷史分 K 下載完成）時，其他週期的畫面不必重載
+      const only = JSON.parse(e.data || '{}').tfs;
       if (only && !only.includes(tf)) return;
-      load();
+      load(!!only); // 歷史資料到了：畫面停在原處，只是往左多了更早的 K 棒
       if (!only) loadPrevClose();
     });
     es.addEventListener('status', (e) => showStatus(JSON.parse(e.data)));

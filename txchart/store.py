@@ -1,4 +1,7 @@
-"""多週期 K 線倉庫：保存 1 分 K，並即時維護 5/10/15/60 分 K 與日／週／月 K。
+"""多週期 K 線倉庫：保存 1 分 K，並即時維護 5/10/15/30/60/240 分 K 與日／週／月 K。
+
+分 K 的近期（1 分 K 涵蓋的那幾天）由 1 分 K 合成；更早的部分用富果歷史 5 分 K 合成
+（set_intraday_history，約兩年），兩段在「1 分 K 第一個完整盤別的開盤時間」接起來。
 
 即時成交只需呼叫 apply_trade；完成的 1 分 K（例如 API 回補）用 upsert_minute。
 每次有 K 棒變動都會通知監聽者 (timeframe, bar, is_new)，讓圖表只更新最後一根。
@@ -14,9 +17,13 @@ from datetime import datetime, timedelta
 from .aggregate import resample
 from .models import Bar
 from .periods import aggregate, build_daily, combine_history, count_day, day_time, minutes_to_daily, period_key
-from .sessions import PERIODS, TIMEFRAMES, bucket_start, to_taipei
+from .sessions import PERIODS, TIMEFRAMES, bucket_start, session_of, to_taipei
 
 Listener = Callable[[int | str, Bar, bool], None]
+
+
+def _time_of(bar: Bar) -> datetime:
+    return bar.time
 
 
 class CandleStore:
@@ -27,15 +34,31 @@ class CandleStore:
         self.with_night = False  # 日週月 K 是否含夜盤
         self._hist_regular: dict = {}  # 富果歷史日 K（日盤），date → Bar
         self._hist_night: dict = {}  # 富果歷史日 K（夜盤），date → Bar
+        self._hist_intraday: dict[int, list[Bar]] = {}  # 富果歷史 5 分 K 合成的各週期分 K
         self._listeners: list[Listener] = []
         self._reset_listeners: list[Callable[[], None]] = []
-        self._period_reset_listeners: list[Callable[[], None]] = []
+        self._partial_reset_listeners: list[Callable[[tuple], None]] = []
         self._lock = threading.RLock()
 
     # ---- 讀取 -------------------------------------------------------------
     def bars(self, timeframe: int | str) -> list[Bar]:
         with self._lock:
             return [b.copy() for b in self._bars[timeframe]]
+
+    def page(self, timeframe: int | str, limit: int, before: datetime | None = None) -> tuple[list[Bar], bool]:
+        """time 早於 before（沒給就是全部）的最後 limit 根，以及更早是否還有 K 棒。給圖表分批載入用。"""
+        with self._lock:
+            series = self._bars[timeframe]
+            hi = len(series) if before is None else bisect.bisect_left(series, before, key=_time_of)
+            lo = max(0, hi - max(1, limit))
+            return [b.copy() for b in series[lo:hi]], lo > 0
+
+    def tail(self, timeframe: int | str, limit: int, until: datetime | None = None) -> list[Bar]:
+        """time 不晚於 until（沒給就是全部）的最後 limit 根。"""
+        with self._lock:
+            series = self._bars[timeframe]
+            hi = len(series) if until is None else bisect.bisect_right(series, until, key=_time_of)
+            return [b.copy() for b in series[max(0, hi - limit):hi]]
 
     def last(self, timeframe: int | str) -> Bar | None:
         with self._lock:
@@ -49,9 +72,14 @@ class CandleStore:
         """整批重載（啟動、換月）後呼叫，圖表應重新讀取 bars()。"""
         self._reset_listeners.append(listener)
 
+    def subscribe_partial_reset(self, listener: Callable[[tuple], None]) -> None:
+        """只有部分週期整批重算時呼叫，參數為那些週期：日週月 K（歷史日 K 下載完成、切換含夜盤），
+        或 5 分以上的分 K（歷史分 K 下載完成）。其他週期不受影響。"""
+        self._partial_reset_listeners.append(listener)
+
     def subscribe_period_reset(self, listener: Callable[[], None]) -> None:
-        """只有日週月 K 整批重算（歷史日 K 下載完成、切換含夜盤）時呼叫，分 K 不受影響。"""
-        self._period_reset_listeners.append(listener)
+        """只在日週月 K 整批重算時呼叫。"""
+        self._partial_reset_listeners.append(lambda tfs: listener() if set(tfs) & set(PERIODS) else None)
 
     # ---- 寫入 -------------------------------------------------------------
     def load_minutes(self, minutes: Iterable[Bar]) -> None:
@@ -67,9 +95,27 @@ class CandleStore:
             self._bars[1] = dedup
             for tf in self.timeframes:
                 if tf != 1:
-                    self._bars[tf] = resample(dedup, tf)
+                    self._bars[tf] = self._compose(tf, dedup)
             self._rebuild_periods()
         self._fire_reset()
+
+    def set_intraday_history(self, bars5: Iterable[Bar]) -> None:
+        """放入富果歷史 5 分 K（約兩年），合成 5 分以上各週期較早的部分；近期仍以 1 分 K 為準。"""
+        ordered = sorted((b.copy() for b in bars5), key=_time_of)
+        base: list[Bar] = []
+        for b in ordered:
+            b.time = to_taipei(b.time)
+            if base and base[-1].time == b.time:
+                base[-1] = b
+            else:
+                base.append(b)
+        tfs = tuple(tf for tf in self.timeframes if tf != 1 and tf % 5 == 0)
+        hist = {tf: base if tf == 5 else resample(base, tf) for tf in tfs}
+        with self._lock:
+            self._hist_intraday = hist
+            for tf in tfs:
+                self._bars[tf] = self._compose(tf, self._bars[1])
+        self._fire_partial_reset(tfs)
 
     def set_daily_history(self, regular: dict, night: dict) -> None:
         """放入富果歷史日 K（date → Bar，日盤與夜盤分開），重新合成日週月 K。"""
@@ -77,7 +123,7 @@ class CandleStore:
             self._hist_regular = dict(regular)
             self._hist_night = dict(night)
             self._rebuild_periods()
-        self._fire_reset(periods_only=True)
+        self._fire_partial_reset(PERIODS)
 
     def set_daily_night(self, with_night: bool) -> None:
         """切換日週月 K 是否含夜盤。"""
@@ -87,11 +133,15 @@ class CandleStore:
                 return
             self.with_night = with_night
             self._rebuild_periods()
-        self._fire_reset(periods_only=True)
+        self._fire_partial_reset(PERIODS)
 
-    def _fire_reset(self, periods_only: bool = False) -> None:
-        for fn in list(self._period_reset_listeners if periods_only else self._reset_listeners):
+    def _fire_reset(self) -> None:
+        for fn in list(self._reset_listeners):
             fn()
+
+    def _fire_partial_reset(self, tfs: tuple) -> None:
+        for fn in list(self._partial_reset_listeners):
+            fn(tuple(tfs))
 
     def upsert_minute(self, bar: Bar) -> None:
         """新增或覆蓋一根 1 分 K（以 API 完成的 K 為準），並更新上層週期。"""
@@ -99,8 +149,7 @@ class CandleStore:
         bar.time = to_taipei(bar.time)
         with self._lock:
             series = self._bars[1]
-            times = [b.time for b in series]
-            i = bisect.bisect_left(times, bar.time)
+            i = bisect.bisect_left(series, bar.time, key=_time_of)
             if i < len(series) and series[i].time == bar.time:
                 series[i] = bar
                 is_new = False
@@ -136,6 +185,26 @@ class CandleStore:
         return True
 
     # ---- 內部 -------------------------------------------------------------
+    def _compose(self, tf: int, minutes: list[Bar]) -> list[Bar]:
+        """歷史分 K（較早）＋ 1 分 K 合成（近期）。"""
+        derived = resample(minutes, tf)
+        hist = self._hist_intraday.get(tf)
+        if not hist:
+            return derived
+        if not minutes:
+            return [b.copy() for b in hist]
+        cutoff = minutes[0].time
+        win = session_of(cutoff)
+        if win is not None:
+            cutoff = win.start
+            if minutes[0].time != win.start:
+                # 1 分 K 從盤中才開始：這一盤若歷史有資料就用歷史的，1 分 K 從下一盤接手
+                i = bisect.bisect_left(hist, win.start, key=_time_of)
+                if i < len(hist) and hist[i].time < win.end:
+                    cutoff = win.end
+        head = hist[: bisect.bisect_left(hist, cutoff, key=_time_of)]
+        return [b.copy() for b in head] + [b for b in derived if b.time >= cutoff]
+
     def _apply_trade_tf(self, tf: int, ts: datetime, price: float, size: float) -> None:
         start = bucket_start(ts, tf)
         series = self._bars[tf]
@@ -178,8 +247,7 @@ class CandleStore:
         if hist_dates and td < max(hist_dates):
             return
         minutes = self._bars[1]
-        times = [b.time for b in minutes]
-        lo = bisect.bisect_left(times, day_time(td) - timedelta(days=4))  # 夜盤可能在好幾天前（連假）
+        lo = bisect.bisect_left(minutes, day_time(td) - timedelta(days=4), key=_time_of)  # 夜盤可能在好幾天前（連假）
         day = minutes_to_daily(minutes[lo:], self.with_night).get(td)
         if day is None:
             return
@@ -190,8 +258,7 @@ class CandleStore:
             self._replace(self._bars[tf], aggregate(members, tf)[0], tf)
 
     def _replace(self, series: list[Bar], bar: Bar, tf: int | str) -> None:
-        stimes = [b.time for b in series]
-        j = bisect.bisect_left(stimes, bar.time)
+        j = bisect.bisect_left(series, bar.time, key=_time_of)
         if j < len(series) and series[j].time == bar.time:
             series[j] = bar
             is_new = False
@@ -205,8 +272,7 @@ class CandleStore:
         if start is None:
             return
         minutes = self._bars[1]
-        times = [b.time for b in minutes]
-        lo = bisect.bisect_left(times, start)
+        lo = bisect.bisect_left(minutes, start, key=_time_of)
         members = []
         for b in minutes[lo:]:
             if bucket_start(b.time, tf) != start:
@@ -216,8 +282,7 @@ class CandleStore:
             return
         rebuilt = resample(members, tf)[0]
         series = self._bars[tf]
-        stimes = [b.time for b in series]
-        j = bisect.bisect_left(stimes, start)
+        j = bisect.bisect_left(series, start, key=_time_of)
         if j < len(series) and series[j].time == start:
             series[j] = rebuilt
             is_new = False

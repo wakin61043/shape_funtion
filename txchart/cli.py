@@ -1,7 +1,8 @@
 """命令列工具。
 
     txchart contract                 顯示目前近月合約
-    txchart verify --days 5          比對自行合成的 5/10/15/60 分 K、日 K 與富果官方 K
+    txchart verify --days 5          比對自行合成的 5/10/15/30/60 分 K、日 K 與富果官方 K
+    txchart history                  下載（補齊）近兩年 5～240 分 K 與日 K 歷史，列出各週期的筆數與起訖
     txchart watch --tf 5             即時顯示指定週期的 K 棒更新
     txchart app                      開啟看盤視窗（--demo 不需金鑰）
     txchart serve                    網頁版伺服器（雲端主機或讓手機連線，需設定 TXCHART_PASSWORD）
@@ -22,6 +23,7 @@ from .contracts import DISPLAY_SYMBOL, NEAR_MONTH
 from .config import ConfigError, ask_api_key, ask_password, get_api_key, is_frozen
 from .fugle_api import FugleGateway
 from .history import fetch_history
+from .intraday_history import HISTORY_DAYS
 from .models import Bar
 from .service import MarketDataService, resolve_front_month
 from .periods import day_time, minutes_to_daily
@@ -66,11 +68,19 @@ def cmd_verify(gw: FugleGateway, args) -> int:
     minutes = fetch_history(gw, args.days, timeframe=1)
     print(f"1 分 K：{len(minutes)} 根")
     ok = True
-    for tf in (5, 10, 15, 60):
+    official = {}
+    for tf in (5, 10, 15, 30, 60):
         ours = resample(minutes, tf)
-        theirs = fetch_history(gw, args.days, timeframe=tf)
+        theirs = official[tf] = fetch_history(gw, args.days, timeframe=tf)
         same, diffs = compare(ours, theirs)
         print(f"\n[{tf} 分 K] 一致 {same} 根，差異 {len(diffs)} 根（合成 {len(ours)}／富果 {len(theirs)}）")
+        for d in diffs[: args.show]:
+            print("  " + d)
+        ok = ok and not diffs
+    # 歷史分 K 只下載 5 分 K、其他週期由它合成：確認與富果官方各週期一致
+    for tf in (10, 15, 30, 60):
+        same, diffs = compare(resample(official[5], tf), official[tf])
+        print(f"\n[{tf} 分 K ← 富果 5 分 K 合成] 一致 {same} 根，差異 {len(diffs)} 根")
         for d in diffs[: args.show]:
             print("  " + d)
         ok = ok and not diffs
@@ -91,6 +101,50 @@ def cmd_verify(gw: FugleGateway, args) -> int:
             print("  " + d)
         ok = ok and not diffs and bool(both)
     return 0 if ok else 1
+
+
+def cmd_history(gw: FugleGateway, args) -> int:
+    """下載（補齊）看盤程式用的歷史資料：近兩年 5 分 K（合成 5～240 分 K）與日 K。已下載的月份讀快取。"""
+    from .daily_history import load_daily_history
+    from .intraday_history import cache_dir, load_intraday_history
+    from .store import CandleStore
+
+    print(f"下載近 {args.days} 天的 5 分 K（已下載過的月份用快取，第一次約需兩三分鐘）…")
+
+    def progress(i, n, month, count):
+        print(f"  {month:%Y-%m}：{count} 根（{i}/{n}）", flush=True)
+
+    bars5 = load_intraday_history(gw, days=args.days, progress=progress)
+    print("下載日 K（2010 年起，已下載過的用快取，並補齊之前漏掉的區間）…")
+    regular, night = load_daily_history(gw)
+    store = CandleStore()
+    store.set_daily_night(True)
+    store.set_intraday_history(bars5)
+    store.set_daily_history(regular, night)
+    print(f"\n快取位置：{cache_dir()}")
+    print(f"{'週期':<8}{'根數':>8}  起 ～ 訖")
+    for tf in (5, 10, 15, 30, 60, 240, "D"):
+        series = store.bars(tf)
+        label = f"{tf} 分" if isinstance(tf, int) else "日 K"
+        span = f"{series[0].time:%Y-%m-%d %H:%M} ～ {series[-1].time:%Y-%m-%d %H:%M}" if series else "（沒有資料）"
+        print(f"{label:<8}{len(series):>8}  {span}")
+    missing = _missing_days(bars5, regular)
+    if missing:
+        print(f"\n注意：有 {len(missing)} 個交易日（日 K 有、5 分 K 沒有）：{', '.join(map(str, missing[:10]))}"
+              + ("…" if len(missing) > 10 else ""))
+        print("可能是富果查詢太頻繁或暫時失敗，稍後再執行一次 txchart history 會自動補抓。")
+        return 1
+    print("\n5 分 K 與日 K 的交易日一致，沒有缺漏。")
+    return 0
+
+
+def _missing_days(bars5: list[Bar], regular: dict) -> list:
+    """5 分 K 範圍內，日 K（日盤）有成交、但 5 分 K 沒有任何日盤 K 棒的交易日。"""
+    if not bars5:
+        return []
+    have = {b.time.date() for b in bars5 if (w := session_of(b.time)) and w.session is Session.DAY}
+    first, last = bars5[0].time.date(), bars5[-1].time.date()
+    return sorted(d for d in regular if first < d < last and d not in have)
 
 
 def cmd_watch(gw: FugleGateway, args) -> int:
@@ -363,8 +417,10 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("verify", help="比對合成 K 與富果官方 K")
     p.add_argument("--days", type=int, default=5)
     p.add_argument("--show", type=int, default=10, help="每個週期最多列出幾筆差異")
+    p = sub.add_parser("history", help="下載（補齊）近兩年 5～240 分 K 與日 K 歷史")
+    p.add_argument("--days", type=int, default=HISTORY_DAYS, help=f"分 K 要幾天，預設 {HISTORY_DAYS}（兩年）")
     p = sub.add_parser("watch", help="即時顯示 K 棒")
-    p.add_argument("--tf", type=parse_tf, default=5, help="1、5、10、15、60，或 D、W、M")
+    p.add_argument("--tf", type=parse_tf, default=5, help="1、5、10、15、30、60、240，或 D、W、M")
     p.add_argument("--days", type=int, default=5)
     p = sub.add_parser("app", help="開啟看盤視窗")
     p.add_argument("--demo", action="store_true", help="用隨機資料預覽，不需要 API 金鑰")
@@ -378,7 +434,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--port", type=int, default=int(os.environ.get("PORT") or 8765), help="預設讀環境變數 PORT，否則 8765")
     p.add_argument("--window", action="store_true", help="同時在這台電腦開看盤視窗（關掉視窗伺服器照常運作）")
     p = sub.add_parser("backtest", help="背離組合回測（台指期 K → 00631L 當沖）")
-    p.add_argument("--tf", type=int, choices=(5, 10, 15, 60), default=10, help="K 線週期（分），預設 10")
+    p.add_argument("--tf", type=int, choices=(5, 10, 15, 30, 60), default=10, help="K 線週期（分），預設 10")
     p.add_argument("--start", help="開始日期 YYYY-MM-DD，預設兩年前")
     p.add_argument("--end", help="結束日期 YYYY-MM-DD，預設今天")
     p.add_argument("--demo", action="store_true", help="用隨機資料確認程式能跑，不需要 API 金鑰")
@@ -424,7 +480,7 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as exc:
         print(exc, file=sys.stderr)
         return 2
-    handlers = {"contract": cmd_contract, "verify": cmd_verify, "watch": cmd_watch}
+    handlers = {"contract": cmd_contract, "verify": cmd_verify, "watch": cmd_watch, "history": cmd_history}
     return handlers[args.cmd](gw, args)
 
 
