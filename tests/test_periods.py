@@ -2,7 +2,7 @@
 
 import json
 import urllib.request
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
@@ -107,13 +107,15 @@ def test_store_upsert_minute_rebuilds_day():
 
 
 class FakeGw:
-    def __init__(self):
+    def __init__(self, holes=()):
         self.calls = []
+        self.holes = set(holes)
 
     def historical_candles(self, product, contract_month, start, end, timeframe, session):
         self.calls.append((contract_month, start, end, timeframe, session))
-        d = end if end.weekday() < 5 else start
-        return [Bar(tp(f"{d.isoformat()} 00:00"), 1, 2, 0, 1, 3)]
+        days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
+        return [Bar(tp(f"{d.isoformat()} 00:00"), 1, 2, 0, 1, 3) for d in days
+                if d.weekday() < 5 and d not in self.holes]
 
 
 def test_daily_history_chunks_and_cache(tmp_path):
@@ -131,9 +133,32 @@ def test_daily_history_chunks_and_cache(tmp_path):
     assert len(gw2.calls) == 2 and set(reg) <= set(reg2)
 
 
+def test_daily_history_refills_holes(tmp_path):
+    """之前某段下載失敗（例如查詢太頻繁）留下的洞，下次啟動要自動補齊。"""
+    path = tmp_path / "daily.json"
+    lost = {date(2024, 3, 1) + timedelta(days=i) for i in range(60)}
+    reg, _ = load_daily_history(FakeGw(holes=lost), path, today=date(2026, 12, 6))
+    assert not lost & set(reg)
+    gw = FakeGw()
+    reg2, _ = load_daily_history(gw, path, today=date(2026, 12, 6))
+    assert {d for d in lost if d.weekday() < 5} <= set(reg2)
+    assert (date(2024, 3, 1), date(2024, 4, 29)) in {(c[1], c[2]) for c in gw.calls}
+    assert len(gw.calls) == 4  # 日盤、夜盤各補一次洞＋各重抓最近兩週
+
+
+def test_settings_new_timeframes_shown_once(tmp_path):
+    """舊設定檔（還沒有 30／240 分 K）：新週期預設顯示；之後使用者自己關掉就不再冒出來。"""
+    old = normalize({"tfs": [5, 60, "D"]})
+    assert old["tfs"] == [5, 30, 60, 240, "D"]
+    store = SettingsStore(tmp_path / "settings.json")
+    store.update({"tfs": [5, 60, "D"]})
+    again = SettingsStore(tmp_path / "settings.json").get()
+    assert again["tfs"] == [5, 60, "D"]
+
+
 def test_settings_defaults_and_ma(tmp_path):
     s = normalize({})
-    assert s["tfs"] == [1, 5, 10, 15, 60, "D", "W", "M"] and s["daily_night"] is True
+    assert s["tfs"] == [1, 5, 10, 15, 30, 60, 240, "D", "W", "M"] and s["daily_night"] is True
     assert [m["period"] for m in s["ma"]] == list(MA_PERIODS) == [5, 10, 20, 60, 120, 240]
     store = SettingsStore(tmp_path / "settings.json")
     out = store.update({"tf": "D", "ma": [{"period": 10, "on": True, "color": "#ABCDEF", "width": 9}],

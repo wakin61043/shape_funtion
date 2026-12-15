@@ -27,9 +27,7 @@
 from __future__ import annotations
 
 import csv
-import json
 import logging
-import time as _time
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
@@ -314,35 +312,10 @@ def run_grid(bars: Sequence[Bar], cfg: Config) -> list[dict]:
 
 # ---- 資料 -------------------------------------------------------------------
 def load_bars(gw, start: date, end: date, tf: int = 10, cache_dir: Path | None = None, pause: float = 0.5) -> list[Bar]:
-    """富果歷史 K（台指期近月連續 1!，日盤＋夜盤）。已結束的月份存快取，下次不用再抓。"""
-    merged: dict[datetime, Bar] = {}
-    month = date(start.year, start.month, 1)
-    this_month = date.today().replace(day=1)
-    while month <= end:
-        nxt = (month + timedelta(days=32)).replace(day=1)
-        s, e = max(month, start), min(nxt - timedelta(days=1), end)
-        cache = cache_dir / f"TXF_{tf}m_{month:%Y-%m}.json" if cache_dir else None
-        bars: list[Bar] | None = None
-        if cache and month < this_month and cache.exists():
-            try:
-                bars = [Bar(datetime.fromisoformat(x[0]), *x[1:]) for x in json.loads(cache.read_text(encoding="utf-8"))]
-            except (OSError, ValueError, TypeError):
-                bars = None
-        if bars is None:
-            bars = []
-            for session in (Session.DAY, Session.NIGHT):
-                bars += gw.historical_candles("TXF", "1!", month, nxt - timedelta(days=1), tf, session)
-                _time.sleep(pause)
-            if cache and month < this_month:
-                cache.parent.mkdir(parents=True, exist_ok=True)
-                cache.write_text(json.dumps([[b.time.isoformat(), b.open, b.high, b.low, b.close, b.volume] for b in bars]),
-                                 encoding="utf-8")
-            log.info("下載 %s：%d 根", f"{month:%Y-%m}", len(bars))
-        for b in bars:
-            if s <= b.time.date() <= e + timedelta(days=1):  # 夜盤跨日到隔天凌晨
-                merged[b.time] = b
-        month = nxt
-    return [merged[t] for t in sorted(merged)]
+    """富果歷史 K（台指期近月連續 1!，日盤＋夜盤）。已結束的月份存快取（與看盤程式共用），下次不用再抓。"""
+    from .intraday_history import load_bars as _load
+
+    return _load(gw, start, end, tf, directory=cache_dir, pause=pause)
 
 
 # ---- 報告 -------------------------------------------------------------------

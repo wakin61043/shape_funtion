@@ -2,7 +2,8 @@
 
 內容：
     {"tf": 5, "enabled": ["ob", "sr"], "params": {"ob": {"swing": 5, ...}, ...},
-     "tfs": [1, 5, 10, 15, 60, "D", "W", "M"],   # 上方要顯示哪些週期按鈕
+     "tfs": [1, 5, 10, 15, 30, 60, 240, "D", "W", "M"],   # 上方要顯示哪些週期按鈕
+     "tfs_seen": [...],                          # 存檔當時程式有的週期；之後新增的週期預設顯示
      "daily_night": true,                        # 日週月 K 是否含夜盤（FITXN*1 全盤，預設含）
      "ma": [{"period": 5, "on": true, "color": "#f5c242", "width": 1}, ...],
      "rsi": {"on": true, "period": 14, "upper": 70, "lower": 30, "color": "#b388ff", "width": 1,
@@ -150,10 +151,17 @@ def settings_path() -> Path:
     return base / "settings.json"
 
 
+# 加入 30／240 分 K 之前的週期；舊設定檔沒有 tfs_seen，就當作只看過這些
+LEGACY_TFS = (1, 5, 10, 15, 60, "D", "W", "M")
+
+
 def normalize(raw: Any) -> dict[str, Any]:
     raw = raw if isinstance(raw, dict) else {}
     tfs_in = raw.get("tfs")
     tfs_set = {_tf_or_none(x) for x in tfs_in} if isinstance(tfs_in, list) else set(ALL_TIMEFRAMES)
+    seen_in = raw.get("tfs_seen")
+    seen = {_tf_or_none(x) for x in seen_in} if isinstance(seen_in, list) else set(LEGACY_TFS)
+    tfs_set |= set(ALL_TIMEFRAMES) - seen  # 程式新增的週期：使用者還沒選過，預設顯示
     tfs = [t for t in ALL_TIMEFRAMES if t in tfs_set] or list(ALL_TIMEFRAMES)
     tf = _tf_or_none(raw.get("tf", 5))
     if tf not in tfs:
@@ -169,6 +177,7 @@ def normalize(raw: Any) -> dict[str, Any]:
         "enabled": enabled,
         "params": params,
         "tfs": tfs,
+        "tfs_seen": list(ALL_TIMEFRAMES),
         "daily_night": bool(raw.get("daily_night", True)),
         "ma": normalize_ma(raw.get("ma")),
         "rsi": normalize_rsi(raw.get("rsi")),
@@ -205,7 +214,7 @@ class SettingsStore:
             merged = json.loads(json.dumps(self._data))
             if "tf" in patch:
                 merged["tf"] = patch["tf"]
-            for key in ("enabled", "tfs", "daily_night", "theme", "drawings"):
+            for key in ("enabled", "tfs", "tfs_seen", "daily_night", "theme", "drawings"):
                 if key in patch:
                     merged[key] = patch[key]
             if isinstance(patch.get("ma"), list):

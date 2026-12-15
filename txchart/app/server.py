@@ -1,7 +1,8 @@
 """本機圖表伺服器（只用標準函式庫）。
 
 - GET /                    看盤頁面
-- GET /api/bars?tf=5       指定週期全部 K 棒（tf：1、5、10、15、60 分，或 D、W、M＝日、週、月）
+- GET /api/bars?tf=5[&limit=3000][&before=秒]  指定週期的 K 棒（tf：1、5、10、15、30、60、240 分，或 D、W、M＝日、週、月）；
+                           有 limit 時只回最後 limit 根（before：只取早於這個時間的，往左拖時分批載入），more 表示更早還有
 - GET /api/overlays?tf=5[&until=秒]  分析圖層；until 為畫面右緣 K 棒時間（拖回過去時）
 - GET /api/status          合約、連線狀態
 - GET /api/depth           最佳五檔與最近成交明細
@@ -21,6 +22,7 @@ import queue
 import threading
 import time
 from collections import OrderedDict
+from datetime import datetime
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -31,7 +33,7 @@ from ..analysis import MODULES, run as run_analysis
 from ..analysis.shapes import Box, HLine, Marker, Polyline, Text
 from ..orderbox import quote as order_quote
 from ..models import Bar
-from ..sessions import PERIODS, parse_tf
+from ..sessions import ALL_TIMEFRAMES, TAIPEI, parse_tf
 from ..settings import SettingsStore
 from ..store import CandleStore
 from .auth import PUBLIC_PATHS, Auth, is_direct_local, login_page
@@ -42,6 +44,7 @@ WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 TAIPEI_OFFSET = 8 * 3600
 FLUSH_INTERVAL = 0.2
 ANALYSIS_BARS = 1500  # 分析只看最近這麼多根，避免 1 分 K 太多拖慢
+MAX_PAGE = 20000  # /api/bars 單次最多回傳幾根
 
 
 class DataSource(Protocol):
@@ -64,6 +67,11 @@ def bar_to_json(bar: Bar) -> dict[str, Any]:
 
 def _ts(dt) -> int | None:
     return None if dt is None else int(dt.timestamp()) + TAIPEI_OFFSET
+
+
+def from_ts(value: int) -> datetime:
+    """前端的「台北時間當 UTC」秒數 → 台北時間。"""
+    return datetime.fromtimestamp(value - TAIPEI_OFFSET, TAIPEI)
 
 
 def shape_to_json(shape) -> dict[str, Any]:
@@ -114,12 +122,17 @@ class OverlayCache:
         self._cache: OrderedDict[tuple, tuple[tuple, dict]] = OrderedDict()
 
     def get(self, tf: int | str, until: int | None = None) -> dict[str, list[dict]]:
-        series = self.store.bars(tf)
-        done = completed_bars(series, until)
+        # 只取分析需要的最後幾根（歷史分 K 有兩年，不要每次整串複製）
+        newest = self.store.tail(tf, 2)  # 倒數第二根是最後一根已完成的 K
+        done = self.store.tail(tf, ANALYSIS_BARS + 1, None if until is None else from_ts(until))
+        if done and newest and done[-1].time >= newest[-1].time:
+            done = done[:-1]  # 最後一根仍在變動，不納入
+        done = done[-ANALYSIS_BARS:]
         # 拖到最新一根（或更右邊）就等同即時模式，共用同一份快取
-        anchored = len(done) < len(series) - 1
-        slot = (tf, _ts(done[-1].time) if anchored and done else None)
-        key = (len(done), done[-1].time if done else None, done[-1].close if done else None, self.settings.version)
+        anchored = bool(done) and len(newest) == 2 and done[-1].time < newest[0].time
+        slot = (tf, _ts(done[-1].time) if anchored else None)
+        key = (done[0].time if done else None, done[-1].time if done else None,
+               done[-1].close if done else None, self.settings.version)
         with self._lock:
             hit = self._cache.get(slot)
             if hit and hit[0] == key:
@@ -143,7 +156,7 @@ class Broadcaster:
         self._clients: list[queue.Queue] = []
         self._pending: dict[tuple[int | str, int], dict] = {}
         self._reset = False
-        self._period_reset = False  # 只有日週月 K 要重載
+        self._reset_tfs: set = set()  # 只有這些週期要重載
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._last_status: dict | None = None
@@ -157,7 +170,7 @@ class Broadcaster:
             tape.subscribe(self._on_tape)
         source.store.subscribe(self._on_bar)
         source.store.subscribe_reset(self._on_reset)
-        source.store.subscribe_period_reset(self._on_period_reset)
+        source.store.subscribe_partial_reset(self._on_partial_reset)
 
     # store 回呼（在資料執行緒）
     def _on_bar(self, tf: int | str, bar: Bar, is_new: bool) -> None:
@@ -176,10 +189,10 @@ class Broadcaster:
                 self._tape_reset = True
                 self._new_trades.clear()
 
-    def _on_period_reset(self) -> None:
+    def _on_partial_reset(self, tfs: tuple) -> None:
         with self._lock:
-            self._period_reset = True
-            self._pending = {k: v for k, v in self._pending.items() if k[0] not in PERIODS}
+            self._reset_tfs |= set(tfs)
+            self._pending = {k: v for k, v in self._pending.items() if k[0] not in tfs}
 
     def _on_reset(self) -> None:
         with self._lock:
@@ -218,7 +231,7 @@ class Broadcaster:
     def flush(self) -> None:
         with self._lock:
             reset, self._reset = self._reset, False
-            period_reset, self._period_reset = self._period_reset and not reset, False
+            reset_tfs, self._reset_tfs = ([] if reset else [t for t in ALL_TIMEFRAMES if t in self._reset_tfs]), set()
             pending = sorted(self._pending.values(), key=lambda b: (str(b["tf"]), b["time"]))
             self._pending.clear()
             book, self._book = self._book, None
@@ -226,8 +239,8 @@ class Broadcaster:
             tape_reset, self._tape_reset = self._tape_reset, False
         if reset:
             self._send("reset", {})
-        elif period_reset:
-            self._send("reset", {"tfs": list(PERIODS)})
+        elif reset_tfs:
+            self._send("reset", {"tfs": reset_tfs})
         if pending:
             self._send("bars", pending)
         if tape_reset:
@@ -338,12 +351,18 @@ def make_handler(
             if self._gate(url.path):
                 return
             if url.path == "/api/bars":
+                q = parse_qs(url.query)
                 try:
-                    tf = parse_tf(parse_qs(url.query).get("tf", ["5"])[0])
-                    bars = source.store.bars(tf)
+                    tf = parse_tf(q.get("tf", ["5"])[0])
+                    limit = int(q["limit"][0]) if q.get("limit", [""])[0] else None
+                    before = from_ts(int(q["before"][0])) if q.get("before", [""])[0] else None
+                    if limit is None:
+                        bars, more = source.store.bars(tf), False
+                    else:
+                        bars, more = source.store.page(tf, min(max(limit, 1), MAX_PAGE), before)
                 except (ValueError, KeyError):
-                    return self._json({"error": "tf 必須是 1、5、10、15、60、D、W 或 M"}, HTTPStatus.BAD_REQUEST)
-                return self._json({"tf": tf, "bars": [bar_to_json(b) for b in bars]})
+                    return self._json({"error": "tf 必須是 1、5、10、15、30、60、240、D、W 或 M"}, HTTPStatus.BAD_REQUEST)
+                return self._json({"tf": tf, "bars": [bar_to_json(b) for b in bars], "more": more})
             if url.path == "/api/overlays":
                 try:
                     q = parse_qs(url.query)

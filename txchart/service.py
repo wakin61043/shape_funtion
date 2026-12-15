@@ -15,6 +15,7 @@ from datetime import datetime
 from .contracts import DISPLAY_SYMBOL, SETTLEMENT_CUTOFF, Contract, pick_front_month
 from .fugle_api import FugleGateway
 from .daily_history import load_daily_history
+from .intraday_history import load_intraday_history
 from .history import fetch_today, load_minutes
 from .live import Book, LiveFeed, Trade
 from .sessions import TAIPEI, TIMEFRAMES, Session, bucket_start, current_session
@@ -55,8 +56,8 @@ class MarketDataService:
     def start(self) -> None:
         self._load_contract()
         if self._daily_thread is None:
-            # 日週月 K 的歷史資料量大，背景下載，不耽誤分 K 先顯示
-            self._daily_thread = threading.Thread(target=self._load_daily, name="daily-history", daemon=True)
+            # 日週月 K 與近兩年分 K 的歷史資料量大，背景依序下載（避免同時查詢太頻繁），不耽誤近期分 K 先顯示
+            self._daily_thread = threading.Thread(target=self._load_history, name="history", daemon=True)
             self._daily_thread.start()
         if self._roll_thread is not None:  # 失敗重試時不要重複開執行緒
             return
@@ -106,6 +107,10 @@ class MarketDataService:
     def _on_book(self, book: Book) -> None:
         self.tape.set_book(book.time, book.bids, book.asks, book.trial)
 
+    def _load_history(self) -> None:
+        self._load_daily()
+        self._load_intraday()
+
     def _load_daily(self) -> None:
         try:
             regular, night = load_daily_history(self.gw)
@@ -113,6 +118,16 @@ class MarketDataService:
             log.exception("歷史日 K 下載失敗，日週月 K 只顯示近期（由 1 分 K 合成）")
             return
         self.store.set_daily_history(regular, night)
+
+    def _load_intraday(self) -> None:
+        """近兩年的 5 分 K（合成 5～240 分 K 的較早部分）。第一次約需兩分鐘，之後讀快取。"""
+        try:
+            bars = load_intraday_history(self.gw)
+        except Exception:  # noqa: BLE001
+            log.exception("歷史分 K 下載失敗，分 K 只顯示近期（由 1 分 K 合成）")
+            return
+        if bars:
+            self.store.set_intraday_history(bars)
 
     def _on_connected(self) -> None:
         """重新連線時回補今天的 1 分 K（首次連線由 _load_contract 處理）。"""
