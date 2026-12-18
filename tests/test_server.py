@@ -49,6 +49,12 @@ def test_http_endpoints():
         assert data["tf"] == 5 and len(data["bars"]) == 6
         with urllib.request.urlopen(server.url + "api/status") as r:
             assert json.load(r)["symbol"] == "TXFL6"
+        with urllib.request.urlopen(server.url + "api/bars?tf=5") as r:
+            times = [b["time"] for b in json.load(r)["bars"]]
+        q = f"api/bar_pos?tf=5&ref={times[3]}&t={times[1] + 60},{times[0] - 600}"
+        with urllib.request.urlopen(server.url + q) as r:
+            data = json.load(r)
+        assert data["pos"] == [[-2, times[1], times[2]], None]
         with urllib.request.urlopen(server.url) as r:
             assert "台指期看盤" in r.read().decode()
     finally:

@@ -3,6 +3,8 @@
 - GET /                    看盤頁面
 - GET /api/bars?tf=5[&limit=3000][&before=秒]  指定週期的 K 棒（tf：1、5、10、15、30、60、240 分，或 D、W、M＝日、週、月）；
                            有 limit 時只回最後 limit 根（before：只取早於這個時間的，往左拖時分批載入），more 表示更早還有
+- GET /api/bar_pos?tf=5&ref=秒&t=秒,秒  繪圖用：各時間落在哪根 K（相對 ref 那根的根數差、該根與下一根時間），
+                           給畫在已載入範圍以左的圖形定位
 - GET /api/overlays?tf=5[&until=秒]  分析圖層；until 為畫面右緣 K 棒時間（拖回過去時）
 - GET /api/status          合約、連線狀態
 - GET /api/depth           最佳五檔與最近成交明細
@@ -45,6 +47,7 @@ TAIPEI_OFFSET = 8 * 3600
 FLUSH_INTERVAL = 0.2
 ANALYSIS_BARS = 1500  # 分析只看最近這麼多根，避免 1 分 K 太多拖慢
 MAX_PAGE = 20000  # /api/bars 單次最多回傳幾根
+MAX_BAR_POS = 2000  # /api/bar_pos 單次最多查幾個時間
 
 
 class DataSource(Protocol):
@@ -363,6 +366,17 @@ def make_handler(
                 except (ValueError, KeyError):
                     return self._json({"error": "tf 必須是 1、5、10、15、30、60、240、D、W 或 M"}, HTTPStatus.BAD_REQUEST)
                 return self._json({"tf": tf, "bars": [bar_to_json(b) for b in bars], "more": more})
+            if url.path == "/api/bar_pos":
+                q = parse_qs(url.query)
+                try:
+                    tf = parse_tf(q.get("tf", ["5"])[0])
+                    ref = from_ts(int(q["ref"][0]))
+                    ts = [int(v) for v in q.get("t", [""])[0].split(",") if v][:MAX_BAR_POS]
+                    found = source.store.locate(tf, ref, [from_ts(v) for v in ts])
+                except (ValueError, KeyError):
+                    return self._json({"error": "參數錯誤"}, HTTPStatus.BAD_REQUEST)
+                pos = [None if f is None else [f[0], _ts(f[1]), _ts(f[2])] for f in found]
+                return self._json({"tf": tf, "ref": int(q["ref"][0]), "t": ts, "pos": pos})
             if url.path == "/api/overlays":
                 try:
                     q = parse_qs(url.query)

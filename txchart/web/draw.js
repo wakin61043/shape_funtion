@@ -1,7 +1,7 @@
 /* 手動繪圖：趨勢線、射線、延伸線、水平線、水平射線、垂直線、平行通道、矩形、斐波那契回撤、文字。
    點用（K 棒時間, 價格）記錄，所有週期共用，存在設定裡（重開、換裝置都在）。
    操作：選工具後在圖上點起點、終點（也可以按住拖曳）；游標模式下點圖形可選取、拖曳移動或拉端點，
-   Delete 刪除選取、Esc 取消。手機一樣用點的。 */
+   Delete 刪除選取、Esc 取消。手機一樣用點的：點一下選取，再按住圖形或端點拖曳；點兩下編輯文字。 */
 (() => {
   const tx = window.txchart;
   const { chart, candles } = tx;
@@ -55,6 +55,7 @@
   let magnet = false;
   let color = null;
   let width = 1;
+  let lastPointer = 'mouse'; // 最近一次是滑鼠還是手指（手指時端點畫大一點）
 
   const layout = tx.layout || {};
   const saveLayout = tx.saveLayout || (() => {});
@@ -62,37 +63,178 @@
   width = layout.drawWidth || 1;
 
   // ---- 座標換算（時間 ↔ 邏輯索引 ↔ 像素） ------------------------------------
+  // 圖形的點存「時間＋價格」，所有週期共用；每次繪製時換算成目前週期的邏輯索引（K 棒序號，可帶小數）。
+  // 規則（換週期時圖形才會停在同一個位置）：
+  // - 分 K：落在哪根 K 就是那根，小數部分＝在那根 K 內經過的比例（5 分 K 畫的點在 60 分 K 上也不會跳到整點）。
+  // - 日週月 K：先換成交易日（夜盤歸下一個營業日，與日 K 相同），在 K 棒內依盤中時間左右偏移；
+  //   在日週月 K 上點的點記成該 K 棒那天 08:45（日盤開盤），切到分 K 就落在開盤那根。
+  // - 比已載入的 K 棒更早：向程式查詢實際落在第幾根（只載入最近幾千根，不能用固定間隔推算）。
+  // - 最新一根之後（未來）：依交易時段（日盤 08:45–13:45、夜盤 15:00–05:00、跳過週末）推算之後的 K 棒時間。
   const ts = chart.timeScale();
-  const step = () => {
-    const tf = tx.tf;
-    return tf === 'D' ? 86400 : tf === 'W' ? 604800 : tf === 'M' ? 2592000 : Number(tf) * 60;
-  };
-  function timeToLogical(t) {
+  const DAY = 86400, DAY_OPEN = 31500, DAY_CLOSE = 49500, NIGHT_OPEN = 54000, NIGHT_CLOSE = 18000;
+  const NIGHT_LEN = DAY - NIGHT_OPEN + NIGHT_CLOSE;
+  const dow = (t) => (Math.floor(t / DAY) + 4) % 7; // 0＝週日（圖表時間是「台北時間當 UTC」的秒數）
+  const isWeekday = (d) => { const w = dow(d); return w >= 1 && w <= 5; };
+  const nextWeekday = (d) => { while (!isWeekday(d)) d += DAY; return d; };
+  const curTf = () => tx.chartTf ?? tx.tf;
+  const isPeriod = (tf = curTf()) => typeof tf === 'string';
+
+  // 某個時間屬於哪個交易日（當天 00:00），以及在那個交易日裡的位置 q（-0.45 夜盤開盤 … 0 日盤開盤 … 0.45 日盤收盤）
+  function tradingDay(t) {
+    const tod = ((t % DAY) + DAY) % DAY, d0 = t - tod, wd = dow(d0);
+    const night = (el) => -0.45 + (0.4 * el) / NIGHT_LEN;
+    if (tod >= NIGHT_OPEN) {
+      return isWeekday(d0) ? { day: nextWeekday(d0 + DAY), q: night(tod - NIGHT_OPEN) } : { day: nextWeekday(d0), q: -0.45 };
+    }
+    if (tod < NIGHT_CLOSE) {
+      return wd >= 2 && wd <= 6 ? { day: nextWeekday(d0), q: night(tod + DAY - NIGHT_OPEN) } : { day: nextWeekday(d0), q: -0.45 };
+    }
+    if (!isWeekday(d0)) return { day: nextWeekday(d0), q: -0.45 };
+    if (tod < DAY_OPEN) return { day: d0, q: -0.05 };
+    return { day: d0, q: (0.45 * Math.min(tod - DAY_OPEN, DAY_CLOSE - DAY_OPEN)) / (DAY_CLOSE - DAY_OPEN) };
+  }
+  // 用來找 K 棒的鍵：分 K 是時間本身，日週月 K 是交易日
+  const keyOf = (t, tf = curTf()) => (isPeriod(tf) ? tradingDay(t).day : t);
+
+  // 時間在「時間為 bt 的那根 K」裡的偏移（0＝K 棒中央）
+  function within(t, bt, tf = curTf()) {
+    if (!isPeriod(tf)) return Math.min(Math.max((t - bt) / (Number(tf) * 60), 0), 1);
+    if (t === bt || t === bt + DAY_OPEN) return 0; // 在這根日週月 K 上點的點（含舊版存的 00:00）
+    const { day, q } = tradingDay(t);
+    const days = (day - bt) / DAY;
+    if (tf === 'D') return days === 0 ? q : 0.5;
+    if (tf === 'W') return days < 7 ? (days + q) * 0.18 : 0.5;
+    return days < 31 ? ((days + q) / 31) * 0.9 : 0.5;
+  }
+
+  // 下一根 K 的時間（未來的 K 棒用）：分 K 依交易時段、日 K 跳過週末、週 K +7 天、月 K 下個月 1 日
+  function sessionEnd(t) {
+    const tod = ((t % DAY) + DAY) % DAY, d0 = t - tod, wd = dow(d0);
+    if (tod >= DAY_OPEN && tod < DAY_CLOSE && isWeekday(d0)) return d0 + DAY_CLOSE;
+    if (tod >= NIGHT_OPEN && isWeekday(d0)) return d0 + DAY + NIGHT_CLOSE;
+    if (tod < NIGHT_CLOSE && wd >= 2 && wd <= 6) return d0 + NIGHT_CLOSE;
+    return null;
+  }
+  function nextOpen(t) {
+    const d0 = t - (((t % DAY) + DAY) % DAY);
+    for (let d = d0; ; d += DAY) {
+      if (!isWeekday(d)) continue;
+      if (d + DAY_OPEN > t) return d + DAY_OPEN;
+      if (d + NIGHT_OPEN > t) return d + NIGHT_OPEN;
+    }
+  }
+  function nextBar(t, tf) {
+    if (tf === 'D') return nextWeekday(t + DAY);
+    if (tf === 'W') return t + 7 * DAY;
+    if (tf === 'M') { const d = new Date(t * 1000); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1) / 1000; }
+    const end = sessionEnd(t), n = t + Number(tf) * 60;
+    return end !== null && n < end ? n : nextOpen(end ?? t);
+  }
+  let fut = { tf: null, from: null, times: [] }; // fut.times[0] 是最後一根已有的 K
+  function futureTimes(tf, last, until, count) {
+    if (fut.tf !== tf || fut.from !== last) fut = { tf, from: last, times: [last] };
+    const a = fut.times;
+    while (a.length < 50000 && (until !== undefined ? a[a.length - 1] <= until : a.length <= count)) a.push(nextBar(a[a.length - 1], tf));
+    return a;
+  }
+
+  // 比已載入更早的點：向程式查實際位置（查到前先用平均間隔估計）
+  let past = { tf: null, ref: null, map: new Map(), asking: new Set() };
+  let askTimer = null;
+  function askPast(key) {
+    past.asking.add(key);
+    if (askTimer) return;
+    askTimer = setTimeout(async () => {
+      askTimer = null;
+      const { tf, ref } = past, keys = [...past.asking].filter((k) => !past.map.has(k)).slice(0, 2000);
+      past.asking.clear();
+      if (!keys.length) return;
+      keys.forEach((k) => past.map.set(k, undefined)); // 查詢中，不重複問
+      try {
+        const res = await fetch(`/api/bar_pos?tf=${tf}&ref=${ref}&t=${keys.join(',')}`);
+        const data = await res.json();
+        if (past.tf !== tf || past.ref !== ref) return;
+        keys.forEach((k, i) => past.map.set(k, data.pos?.[i] ?? null));
+        redraw();
+      } catch (_) {
+        keys.forEach((k) => past.map.delete(k)); // 之後重畫時再問
+      }
+    }, 30);
+  }
+
+  // 時間 → { l: 邏輯索引, i: 所在那根 K 的序號 }
+  function locate(t) {
+    const a = tx.chartTimes, n = a.length, tf = curTf();
+    if (!n || t === null || t === undefined) return null;
+    const key = keyOf(t, tf);
+    if (key < a[0]) {
+      if (past.tf !== tf || past.ref !== a[0]) past = { tf, ref: a[0], map: new Map(), asking: new Set() };
+      const hit = past.map.get(key);
+      if (hit) {
+        const [off, bt] = hit;
+        return { i: off, l: off + within(t, bt, tf), bt };
+      }
+      if (hit === undefined && !past.map.has(key)) askPast(key);
+      // 估計：已載入 K 棒的平均間隔（含收盤、週末的空檔）
+      const gap = n > 1 ? (a[n - 1] - a[0]) / (n - 1) : DAY;
+      const l = (key - a[0]) / gap;
+      return { i: Math.floor(l), l, bt: null };
+    }
+    let lo, bt;
+    if (key >= a[n - 1]) {
+      const f = futureTimes(tf, a[n - 1], key);
+      let j = f.length - 1;
+      while (j > 0 && f[j] > key) j--;
+      lo = n - 1 + j; bt = f[j];
+    } else {
+      let l0 = 0, hi = n - 1;
+      while (hi - l0 > 1) { const m = (l0 + hi) >> 1; if (a[m] <= key) l0 = m; else hi = m; }
+      lo = l0; bt = a[lo];
+    }
+    return { i: lo, l: lo + within(t, bt, tf), bt };
+  }
+  const timeToLogical = (t) => locate(t)?.l ?? null;
+  // 第 i 根 K 的時間（可以是未來或更早，更早的部分用平均間隔估計）
+  function barTime(i) {
     const a = tx.chartTimes, n = a.length;
     if (!n) return null;
-    if (t <= a[0]) return (t - a[0]) / step();
-    if (t >= a[n - 1]) return n - 1 + (t - a[n - 1]) / step();
-    let lo = 0, hi = n - 1;
-    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (a[m] <= t) lo = m; else hi = m; }
-    return lo + (t - a[lo]) / (a[hi] - a[lo]);
+    if (i >= 0 && i < n) return a[i];
+    if (i >= n) return futureTimes(curTf(), a[n - 1], undefined, i - n + 1)[i - n + 1] ?? null;
+    const gap = n > 1 ? (a[n - 1] - a[0]) / (n - 1) : DAY;
+    return Math.round(a[0] + i * gap);
   }
+  // 在圖上點的位置記成哪個時間：分 K＝那根 K 的時間，日週月 K＝那天 08:45
   function logicalToTime(l) {
-    const a = tx.chartTimes, n = a.length;
-    const i = Math.round(l);
-    if (!n) return null;
-    if (i < 0) return a[0] + i * step();
-    if (i >= n) return a[n - 1] + (i - n + 1) * step();
-    return a[i];
+    const t = barTime(Math.round(l));
+    return t === null ? null : isPeriod() ? t + DAY_OPEN : t;
   }
-  const X = (t) => { const l = timeToLogical(t); return l === null ? null : ts.logicalToCoordinate(l); };
+  // 整個圖形左右移動 dl 根：每個點跟著所在那根 K 平移，K 棒內的偏移不變（不會吸到整點）
+  function shiftTime(t, dl) {
+    if (!dl) return t;
+    const loc = locate(t);
+    if (!loc) return t;
+    const from = barTime(loc.i), to = barTime(loc.i + dl);
+    return from === null || to === null ? t : t + (to - from);
+  }
+  // 邏輯索引 → 像素。圖表的 logicalToCoordinate 只吃整數（帶小數會回傳 0，圖形就被甩到最左邊），
+  // 小數部分自己在相鄰兩根之間內插
+  function lx(l) {
+    const i = Math.floor(l), f = l - i;
+    const x0 = ts.logicalToCoordinate(i);
+    if (x0 === null || !f) return x0;
+    const x1 = ts.logicalToCoordinate(i + 1);
+    return x1 === null ? x0 : x0 + f * (x1 - x0);
+  }
+  const X = (t) => { const l = timeToLogical(t); return l === null ? null : lx(l); };
   const Y = (p) => candles.priceToCoordinate(p);
   function pointAt(x, y) {
     const l = ts.coordinateToLogical(x);
     let p = candles.coordinateToPrice(y);
     if (l === null || p === null) return null;
     const t = logicalToTime(l);
+    if (t === null) return null;
     if (magnet) {
-      const b = tx.barAt(t);
+      const b = tx.barAt(barTime(Math.round(l)));
       if (b) p = [b.open, b.high, b.low, b.close].reduce((m, v) => (Math.abs(v - p) < Math.abs(m - p) ? v : m));
     }
     return { t, p: Math.round(p) };
@@ -218,7 +360,7 @@
     if (isSel) {
       for (const [x, y] of g.handles) {
         ctx.beginPath();
-        ctx.arc(x, y, 4.5, 0, Math.PI * 2);
+        ctx.arc(x, y, lastPointer === 'touch' ? 7 : 4.5, 0, Math.PI * 2);
         ctx.fillStyle = tx.color('--bg');
         ctx.fill();
         ctx.lineWidth = 1.5;
@@ -293,15 +435,19 @@
       const g = geometry(d, W, H);
       if (!g) continue;
       if (d.id === selected) {
-        const i = g.handles.findIndex(([hx, hy]) => Math.hypot(hx - x, hy - y) <= tol + 3);
+        const i = g.handles.findIndex(([hx, hy]) => Math.hypot(hx - x, hy - y) <= tol + (tol > 10 ? 8 : 3));
         if (i >= 0) return { d, handle: i };
       }
+    }
+    // 先找線（線在矩形、通道裡面時點得到線），再找填色區
+    for (let k = drawings.length - 1; k >= 0; k--) {
+      const g = geometry(drawings[k], W, H);
+      if (g && g.segs.some(([p, q]) => segDist(x, y, p, q) <= tol)) return { d: drawings[k] };
     }
     for (let k = drawings.length - 1; k >= 0; k--) {
       const d = drawings[k];
       const g = geometry(d, W, H);
       if (!g) continue;
-      if (g.segs.some(([p, q]) => segDist(x, y, p, q) <= tol)) return { d };
       if (g.fills.some((poly) => inside(x, y, poly))) return { d };
       if (d.type === 'text') {
         const [tx0, ty0] = g.handles[0];
@@ -368,20 +514,42 @@
   }
 
   // ---- 指標事件 -------------------------------------------------------------
+  // 手指比滑鼠粗：點選範圍、端點、開始拖曳的距離都放大
+  const TOL = { mouse: 7, touch: 20 };
+  const MOVE = { mouse: 3, touch: 8 };
+  const kind = (e) => (e.pointerType === 'touch' || e.pointerType === 'pen' ? 'touch' : 'mouse');
   const local = (e) => {
     const r = host.getBoundingClientRect();
     return [e.clientX - r.left, e.clientY - r.top];
   };
-  // 圖表的平移是聽 mousedown／touchstart；畫圖或拖曳圖形時在外層攔下來
-  for (const type of ['mousedown', 'touchstart']) {
-    host.addEventListener(type, (e) => { if (block) e.stopPropagation(); }, { capture: true });
-  }
+  const inPlot = (x, y) => x >= 0 && y >= 0 && x <= ts.width() && y <= chart.panes()[0].getHeight();
+
+  // 圖表的平移、縮放是聽 mousedown／touchstart／touchmove；畫圖或拖曳圖形時在外層攔下來。
+  // 手機上還要取消觸控的預設動作：不然瀏覽器會把這次滑動當成捲動頁面，送出 pointercancel，拖到一半就斷掉。
+  host.addEventListener('mousedown', (e) => { if (block) e.stopPropagation(); }, { capture: true });
+  host.addEventListener('touchstart', (e) => {
+    // 有些瀏覽器（iOS）touchstart 比 pointerdown 早到：這裡先判斷這一下是不是要畫圖／拖圖形
+    if (!block && e.touches.length === 1) {
+      const [x, y] = local(e.touches[0]);
+      if (inPlot(x, y) && (tool !== 'cursor' || hitTest(x, y, TOL.touch))) block = true;
+    }
+    if (block) { e.stopPropagation(); if (e.cancelable) e.preventDefault(); }
+  }, { capture: true, passive: false });
+  host.addEventListener('touchmove', (e) => {
+    if (block) { e.stopPropagation(); if (e.cancelable) e.preventDefault(); }
+  }, { capture: true, passive: false });
+  host.addEventListener('touchend', (e) => {
+    if (block) e.stopPropagation();
+    if (!e.touches.length && !drag && tool === 'cursor') block = false;
+  }, { capture: true });
+
   let downAt = null;
+  let lastTap = null; // 手機點兩下編輯文字
   host.addEventListener('pointerdown', (e) => {
-    if (e.button > 0) return;
+    if (e.button > 0 || !e.isPrimary) return; // 第二根手指（雙指縮放）不當成畫圖的點
+    lastPointer = kind(e);
     const [x, y] = local(e);
-    if (x > ts.width() || y > chart.panes()[0].getHeight()) return; // 價格軸、成交量區：交給圖表
-    const tol = e.pointerType === 'touch' ? 14 : 7;
+    if (!inPlot(x, y)) return; // 價格軸、成交量區：交給圖表
     if (tool !== 'cursor') {
       block = true;
       const pt = pointAt(x, y);
@@ -395,7 +563,7 @@
       redraw();
       return;
     }
-    const hit = hitTest(x, y, tol);
+    const hit = hitTest(x, y, TOL[lastPointer]);
     if (!hit) {
       block = false;
       if (selected) { selected = null; updateButtons(); redraw(); }
@@ -404,10 +572,9 @@
     block = true;
     selected = hit.d.id;
     updateButtons();
-    const start = pointAt(x, y);
     drag = {
-      d: hit.d, handle: hit.handle, start, moved: false, x, y,
-      orig: hit.d.points.map((p) => ({ l: timeToLogical(p.t), p: p.p })),
+      d: hit.d, handle: hit.handle, moved: false, x, y, id: e.pointerId, min: MOVE[lastPointer],
+      orig: hit.d.points.map((p) => ({ ...p })),
       startL: ts.coordinateToLogical(x), startP: candles.coordinateToPrice(y),
     };
     host.setPointerCapture(e.pointerId);
@@ -417,41 +584,52 @@
   host.addEventListener('pointermove', (e) => {
     const [x, y] = local(e);
     if (drag) {
-      if (!drag.moved && Math.hypot(x - drag.x, y - drag.y) < 3) return;
+      if (e.pointerId !== drag.id) return;
+      if (!drag.moved && Math.hypot(x - drag.x, y - drag.y) < drag.min) return;
       drag.moved = true;
       const d = drag.d;
       if (drag.handle !== undefined) {
         const pt = pointAt(x, y);
-        if (!pt) return;
-        if (d.type === 'channel' && drag.handle === 2) {
-          d.points[2] = pt;
-        } else {
-          d.points[drag.handle] = pt;
-        }
+        if (pt) d.points[drag.handle] = pt;
       } else {
         const l = ts.coordinateToLogical(x), p = candles.coordinateToPrice(y);
-        if (l === null || p === null) return;
+        if (l === null || p === null || drag.startL === null || drag.startP === null) return;
+        // 以整根 K 為單位左右移動，每個點在自己那根 K 內的位置不變；只上下移動時時間完全不動
         const dl = Math.round(l - drag.startL), dp = p - drag.startP;
-        d.points = drag.orig.map((o) => ({ t: logicalToTime(o.l + dl), p: Math.round(o.p + dp) }));
+        d.points = drag.orig.map((o) => ({ t: shiftTime(o.t, dl), p: Math.round(o.p + dp) }));
       }
       redraw();
       return;
     }
     if (pending) {
+      if (downAt && e.pointerId !== downAt.id) return;
       hover = pointAt(x, y);
       redraw();
       return;
     }
     if (tool === 'cursor' && e.pointerType === 'mouse') {
-      wrap.classList.toggle('over-drawing', !!hitTest(x, y, 7));
+      wrap.classList.toggle('over-drawing', !!hitTest(x, y, TOL.mouse));
     }
   }, { capture: true });
 
+  function endDrag() {
+    if (drag.moved) save();
+    drag = null;
+    block = false;
+  }
   const up = (e) => {
     if (drag) {
-      if (drag.moved) save();
-      drag = null;
-      block = false;
+      if (e.pointerId !== drag.id) return;
+      const tap = !drag.moved, d = drag.d;
+      endDrag();
+      // 手機沒有雙擊：同一個文字／水平線 400ms 內點兩下就編輯文字
+      if (tap && e.pointerType !== 'mouse') {
+        const now = Date.now();
+        if (lastTap && lastTap.id === d.id && now - lastTap.at < 400 && /^(text|hline|hray)$/.test(d.type)) {
+          lastTap = null;
+          editText(d, false);
+        } else lastTap = { id: d.id, at: now };
+      }
       return;
     }
     if (pending && downAt && e.pointerId === downAt.id) {
@@ -470,11 +648,16 @@
     if (tool === 'cursor') block = false;
   };
   host.addEventListener('pointerup', up, { capture: true });
-  host.addEventListener('pointercancel', () => { drag = null; downAt = null; if (tool === 'cursor') block = false; }, { capture: true });
+  host.addEventListener('pointercancel', (e) => {
+    // 被系統中斷（來電、手勢）：已經拖過的位置照樣存起來，不會停在一半又沒存
+    if (drag && e.pointerId === drag.id) endDrag();
+    if (downAt && e.pointerId === downAt.id) downAt = null;
+    if (tool === 'cursor') block = false;
+  }, { capture: true });
   host.addEventListener('dblclick', (e) => {
     if (tool !== 'cursor') return;
     const [x, y] = local(e);
-    const hit = hitTest(x, y, 7);
+    const hit = hitTest(x, y, TOL.mouse);
     if (hit && (hit.d.type === 'text' || hit.d.type === 'hline' || hit.d.type === 'hray')) editText(hit.d, false);
   });
 
@@ -595,6 +778,8 @@
     redraw();
   }
   tx.onTheme.push(themeColor);
+  // 給除錯／測試看目前的圖形與換算結果
+  tx.drawing = { list: () => drawings, x: X, y: Y, logical: timeToLogical, hit: (x, y, tol) => hitTest(x, y, tol), get selected() { return selected; } };
   tx.onReload.push(redraw);
 
   color = layout.drawColor || tx.color('--draw');

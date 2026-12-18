@@ -60,6 +60,23 @@ class CandleStore:
             hi = len(series) if until is None else bisect.bisect_right(series, until, key=_time_of)
             return [b.copy() for b in series[max(0, hi - limit):hi]]
 
+    def locate(self, timeframe: int | str, ref: datetime, times: Iterable[datetime]) -> list[tuple[int, datetime, datetime | None] | None]:
+        """繪圖用：每個時間落在哪一根 K（time 不晚於它的最後一根），回傳
+        (相對 ref 那根的根數差, 那根的時間, 下一根的時間)；比最早一根還早回傳 None。
+        前端只載入最近幾千根，畫在更早的圖形靠這個算出正確位置。"""
+        with self._lock:
+            series = self._bars[timeframe]
+            base = bisect.bisect_left(series, ref, key=_time_of)
+            out: list[tuple[int, datetime, datetime | None] | None] = []
+            for t in times:
+                i = bisect.bisect_right(series, t, key=_time_of) - 1
+                if i < 0:
+                    out.append(None)
+                    continue
+                nxt = series[i + 1].time if i + 1 < len(series) else None
+                out.append((i - base, series[i].time, nxt))
+            return out
+
     def last(self, timeframe: int | str) -> Bar | None:
         with self._lock:
             series = self._bars[timeframe]
