@@ -85,6 +85,8 @@ button, .layer { touch-action: manipulation; -webkit-tap-highlight-color: transp
 main { flex: 1; min-height: 0; display: flex; }
 #chart-wrap { position: relative; flex: 1; min-width: 0; min-height: 0; }
 #chart { position: absolute; inset: 0; }
+/* 圖上的觸控全部交給圖表與繪圖工具（平移、縮放由圖表自己處理），瀏覽器不要拿去捲動頁面或長按選字 */
+#chart { touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 .legend {
   position: absolute; top: 8px; left: 12px; z-index: 3; pointer-events: none;
   font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px;

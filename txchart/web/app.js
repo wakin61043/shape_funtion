@@ -82,6 +82,7 @@
   }
   const barsByTime = new Map();
   let times = []; // 目前週期 K 棒時間（遞增），給繪圖工具換算座標
+  let shownTf = null; // times／圖上 K 棒是哪個週期的（切換週期、資料還沒回來前與 tf 不同）
   let hoverTime = null; // 游標所在的 K；null 表示顯示最新一根
   const refreshLegend = () => showLegend((hoverTime !== null && barsByTime.get(hoverTime)) || lastBar);
   chart.subscribeCrosshairMove((p) => {
@@ -140,6 +141,7 @@
     barsByTime.clear();
     bars.forEach((b) => barsByTime.set(b.time, b));
     times = bars.map((b) => b.time);
+    shownTf = tf;
     candles.setData(bars);
     volume.setData(bars.map(volPoint));
     lastBar = bars[bars.length - 1] || null;
@@ -203,7 +205,7 @@
 
   function applyBars(list) {
     for (const b of list) {
-      if (b.tf !== tf) continue;
+      if (b.tf !== tf || shownTf !== tf) continue; // 切換週期中：新週期的資料還沒載入，等整批載入
       if (lastBar && b.time < lastBar.time) {
         // 舊 K 被修正（例如重連回補）：直接整批重載，保持視角
         barsByTime.set(b.time, b);
@@ -354,6 +356,7 @@
     onBars: [], onReload: [], legendExtras: [], saveSettings, remember, ready, showTfs, refreshLegend,
     onTheme: [], applyTheme, color: C, get theme() { return theme; },
     get chartTimes() { return times; }, // 目前週期所有 K 棒時間（遞增）
+    get chartTf() { return shownTf; }, // chartTimes 是哪個週期的
     barAt: (t) => barsByTime.get(t),
   };
 

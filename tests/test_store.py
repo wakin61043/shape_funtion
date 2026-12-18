@@ -61,3 +61,17 @@ def test_load_minutes_dedups_and_notifies_reset():
     bars = minute_bars("2026-12-03 08:45", 3)
     store.load_minutes(bars + [bars[1]])
     assert len(store.bars(1)) == 3 and hits == [1]
+
+
+def test_locate_points_left_of_loaded_bars():
+    """繪圖：比前端已載入更早的時間，回傳落在哪根 K（相對 ref 的根數差）與那根、下一根的時間。"""
+    store = CandleStore()
+    store.load_minutes(minute_bars("2026-12-03 08:45", 30))
+    five = store.bars(5)  # 08:45, 08:50, ... 09:10
+    ref = five[4].time  # 09:05
+    got = store.locate(5, ref, [tp("2026-12-03 08:52:30"), tp("2026-12-03 08:45"), tp("2026-12-03 08:00"), ref])
+    assert got[0] == (-3, five[1].time, five[2].time)
+    assert got[1] == (-4, five[0].time, five[1].time)
+    assert got[2] is None  # 比最早一根還早
+    assert got[3] == (0, ref, five[5].time)
+    assert store.locate(5, ref, [tp("2026-12-03 09:20")])[0] == (1, five[5].time, None)
