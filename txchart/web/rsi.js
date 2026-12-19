@@ -69,7 +69,8 @@ if (typeof module !== 'undefined' && module.exports) {
   (() => {
     const tx = window.txchart;
     const { chart, LWC } = tx;
-    const PANE = 2; // 0 = K 線、1 = 成交量
+    // 副圖放在最下方新開的窗格（0 = K 線、1 = 成交量）；其他副圖關掉時窗格會往上移，所以每次都向 line 問目前位置
+    const pane = () => line.getPane().paneIndex();
     const MAX_DIVS = 6; // 只畫最近幾個背離
     const RANGE = () => ({ priceRange: { minValue: 0, maxValue: 100 } });
 
@@ -84,8 +85,8 @@ if (typeof module !== 'undefined' && module.exports) {
       line = chart.addSeries(LWC.LineSeries, {
         priceLineVisible: false, lastValueVisible: true, crosshairMarkerVisible: true,
         priceFormat: { type: 'price', precision: 1, minMove: 0.1 }, autoscaleInfoProvider: RANGE,
-      }, PANE);
-      chart.panes()[PANE].setStretchFactor(0.4);
+      }, chart.panes().length);
+      line.getPane().setStretchFactor(0.4);
       markers = LWC.createSeriesMarkers(line, []);
     }
     function teardown() {
@@ -93,8 +94,7 @@ if (typeof module !== 'undefined' && module.exports) {
       divLines.forEach((s) => chart.removeSeries(s));
       divLines = [];
       chart.removeSeries(line);
-      line = null; markers = null; guides = [];
-      try { if (chart.panes().length > PANE) chart.removePane(PANE); } catch (_) {}
+      line = null; markers = null; guides = []; // 窗格沒有序列後圖表會自動移除
     }
 
     function drawGuides() {
@@ -118,7 +118,7 @@ if (typeof module !== 'undefined' && module.exports) {
         const s = chart.addSeries(LWC.LineSeries, {
           color: d.bull ? up : down, lineWidth: 2, priceLineVisible: false, lastValueVisible: false,
           crosshairMarkerVisible: false, autoscaleInfoProvider: RANGE,
-        }, PANE);
+        }, pane());
         s.setData([{ time: arr[d.p1].time, value: st.rsi[d.p1] }, { time: arr[d.p2].time, value: st.rsi[d.p2] }]);
         divLines.push(s);
       }

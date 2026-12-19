@@ -363,4 +363,11 @@ input[type="checkbox"] { accent-color: var(--accent); }
 /* ---- RSI 設定 --------------------------------------------------------------- */
 .rsi-style { display: inline-flex; gap: 6px; align-items: center; }
 .rsi-style input[type="color"] { width: 36px; height: 24px; padding: 0; border: 1px solid var(--line); background: none; }
-.mod-head label:has(#rsi-on) { display: flex; gap: 6px; align-items: center; font-weight: 600; cursor: pointer; }
+.mod-head label:has(#rsi-on), .mod-head label:has(#dmi-on) { display: flex; gap: 6px; align-items: center; font-weight: 600; cursor: pointer; }
+
+/* ---- DMI 設定、螢幕恆亮 ------------------------------------------------------ */
+.dmi-colors { display: flex; gap: 14px; flex-wrap: wrap; margin: 4px 0 8px; }
+.dmi-color { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+.dmi-color input[type="color"] { width: 36px; height: 24px; padding: 0; border: 1px solid var(--line); background: none; }
+.wake-status { color: var(--muted); }
+.wake-status.on { color: var(--accent); }

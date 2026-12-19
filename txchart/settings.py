@@ -8,6 +8,8 @@
      "ma": [{"period": 5, "on": true, "color": "#f5c242", "width": 1}, ...],
      "rsi": {"on": true, "period": 14, "upper": 70, "lower": 30, "color": "#b388ff", "width": 1,
              "divergence": true, "pivot": 5},     # RSI 副圖：週期、超買超賣線、背離標記（轉折左右各 pivot 根）
+     "dmi": {"on": true, "period": 14, "smooth": 14, "level": 25, "width": 1,
+             "plus_color": "#ef5350", "minus_color": "#26a69a", "adx_color": "#ffb300"},  # DMI＋ADX 副圖
      "theme": "dark",                            # 配色：dark（預設深色）、klein（克萊茵藍＋黃）、light（淺色）
      "drawings": [{"id": "d1", "type": "trend", "points": [{"t": 秒, "p": 價}, ...],
                    "color": "#4c8dff", "width": 1, "text": ""}, ...]}   # 手動繪圖，所有週期共用
@@ -47,6 +49,11 @@ _COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 RSI_DEFAULTS = {"on": True, "period": 14, "upper": 70, "lower": 30, "color": "#b388ff", "width": 1,
                 "divergence": True, "pivot": 5}
 RSI_RANGES = {"period": (2, 50), "upper": (51, 95), "lower": (5, 49), "width": (1, 4), "pivot": (2, 10)}
+
+# DMI＋ADX：DI 週期、ADX 平滑週期、ADX 強弱參考線（預設與 TradingView 內建 DMI 相同：14／14）
+DMI_DEFAULTS = {"on": True, "period": 14, "smooth": 14, "level": 25, "width": 1,
+                "plus_color": "#ef5350", "minus_color": "#26a69a", "adx_color": "#ffb300"}
+DMI_RANGES = {"period": (2, 50), "smooth": (2, 50), "level": (10, 50), "width": (1, 4)}
 
 THEMES = ("dark", "klein", "light")
 # 繪圖種類與需要的點數
@@ -128,21 +135,34 @@ def normalize_ma(raw: Any) -> list[dict[str, Any]]:
     return out
 
 
-def normalize_rsi(raw: Any) -> dict[str, Any]:
+def _normalize_block(raw: Any, defaults: dict[str, Any], ranges: dict[str, tuple[int, int]]) -> dict[str, Any]:
+    """指標設定共用驗證：整數欄位依 ranges 檢查範圍，*color 欄位要是 #rrggbb，布林欄位要是 bool；不合格用預設值。"""
     raw = raw if isinstance(raw, dict) else {}
     out: dict[str, Any] = {}
-    for key, (lo, hi) in RSI_RANGES.items():
-        try:
-            v = int(round(float(raw.get(key, RSI_DEFAULTS[key]))))
-        except (TypeError, ValueError):
-            v = RSI_DEFAULTS[key]
-        out[key] = v if lo <= v <= hi else RSI_DEFAULTS[key]
-    color = raw.get("color", RSI_DEFAULTS["color"])
-    out["color"] = color.lower() if isinstance(color, str) and _COLOR_RE.match(color) else RSI_DEFAULTS["color"]
-    for key in ("on", "divergence"):
-        v = raw.get(key, RSI_DEFAULTS[key])
-        out[key] = v if isinstance(v, bool) else RSI_DEFAULTS[key]
-    return {k: out[k] for k in RSI_DEFAULTS}
+    for key, d in defaults.items():
+        v = raw.get(key, d)
+        if key in ranges:
+            lo, hi = ranges[key]
+            try:
+                v = int(round(float(v)))
+            except (TypeError, ValueError):
+                v = d
+            out[key] = v if lo <= v <= hi else d
+        elif key.endswith("color"):
+            out[key] = v.lower() if isinstance(v, str) and _COLOR_RE.match(v) else d
+        elif isinstance(d, bool):
+            out[key] = v if isinstance(v, bool) else d
+        else:
+            out[key] = d
+    return out
+
+
+def normalize_rsi(raw: Any) -> dict[str, Any]:
+    return _normalize_block(raw, RSI_DEFAULTS, RSI_RANGES)
+
+
+def normalize_dmi(raw: Any) -> dict[str, Any]:
+    return _normalize_block(raw, DMI_DEFAULTS, DMI_RANGES)
 
 
 def settings_path() -> Path:
@@ -181,6 +201,7 @@ def normalize(raw: Any) -> dict[str, Any]:
         "daily_night": bool(raw.get("daily_night", True)),
         "ma": normalize_ma(raw.get("ma")),
         "rsi": normalize_rsi(raw.get("rsi")),
+        "dmi": normalize_dmi(raw.get("dmi")),
         "theme": raw.get("theme") if raw.get("theme") in THEMES else "dark",
         "drawings": normalize_drawings(raw.get("drawings")),
     }
@@ -224,8 +245,9 @@ class SettingsStore:
                     if isinstance(it, dict) and it.get("period") in current:
                         current[it["period"]].update(it)
                 merged["ma"] = list(current.values())
-            if isinstance(patch.get("rsi"), dict):
-                merged["rsi"].update(patch["rsi"])  # 只改有傳的欄位
+            for key in ("rsi", "dmi"):
+                if isinstance(patch.get(key), dict):
+                    merged[key].update(patch[key])  # 只改有傳的欄位
             for key, values in (patch.get("params") or {}).items():
                 if key in merged["params"] and isinstance(values, dict):
                     merged["params"][key].update(values)
