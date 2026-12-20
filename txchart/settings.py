@@ -10,6 +10,9 @@
              "divergence": true, "pivot": 5},     # RSI 副圖：週期、超買超賣線、背離標記（轉折左右各 pivot 根）
      "dmi": {"on": true, "period": 14, "smooth": 14, "level": 25, "width": 1,
              "plus_color": "#ef5350", "minus_color": "#26a69a", "adx_color": "#ffb300"},  # DMI＋ADX 副圖
+     "supertrend": {"on": true, "period": 10, "mult": 3.0, "rma": true, "signals": true, "highlight": true,
+                    "width": 2, "up_color": "#ef5350", "dn_color": "#26a69a"},  # Supertrend（主圖）
+     "mcginley": {"on": true, "period": 14, "color": "#2979ff", "width": 2},  # McGinley Dynamic（主圖）
      "theme": "dark",                            # 配色：dark（預設深色）、klein（克萊茵藍＋黃）、light（淺色）
      "drawings": [{"id": "d1", "type": "trend", "points": [{"t": 秒, "p": 價}, ...],
                    "color": "#4c8dff", "width": 1, "text": ""}, ...]}   # 手動繪圖，所有週期共用
@@ -54,6 +57,17 @@ RSI_RANGES = {"period": (2, 50), "upper": (51, 95), "lower": (5, 49), "width": (
 DMI_DEFAULTS = {"on": True, "period": 14, "smooth": 14, "level": 25, "width": 1,
                 "plus_color": "#ef5350", "minus_color": "#26a69a", "adx_color": "#ffb300"}
 DMI_RANGES = {"period": (2, 50), "smooth": (2, 50), "level": (10, 50), "width": (1, 4)}
+
+# Supertrend：ATR 週期與倍數（預設與 TradingView 內建 Supertrend 相同：10／3）。
+# 顏色照台灣習慣：多頭紅、空頭綠。倍數可到小數一位，另外處理。
+SUPERTREND_DEFAULTS = {"on": True, "period": 10, "mult": 3.0, "rma": True, "signals": True, "highlight": True,
+                       "width": 2, "up_color": "#ef5350", "dn_color": "#26a69a"}
+SUPERTREND_RANGES = {"period": (1, 100), "width": (1, 4)}
+SUPERTREND_MULT = (0.5, 10.0)
+
+# McGinley Dynamic：週期（預設 14，同使用者提供的 TradingView 指令碼）
+MCGINLEY_DEFAULTS = {"on": True, "period": 14, "color": "#2979ff", "width": 2}
+MCGINLEY_RANGES = {"period": (1, 200), "width": (1, 4)}
 
 THEMES = ("dark", "klein", "light")
 # 繪圖種類與需要的點數
@@ -165,6 +179,22 @@ def normalize_dmi(raw: Any) -> dict[str, Any]:
     return _normalize_block(raw, DMI_DEFAULTS, DMI_RANGES)
 
 
+def normalize_supertrend(raw: Any) -> dict[str, Any]:
+    out = _normalize_block(raw, SUPERTREND_DEFAULTS, SUPERTREND_RANGES)
+    mult = (raw if isinstance(raw, dict) else {}).get("mult", SUPERTREND_DEFAULTS["mult"])
+    try:
+        mult = round(float(mult), 1)
+    except (TypeError, ValueError):
+        mult = SUPERTREND_DEFAULTS["mult"]
+    lo, hi = SUPERTREND_MULT
+    out["mult"] = mult if lo <= mult <= hi else SUPERTREND_DEFAULTS["mult"]  # nan 也會落到這裡
+    return out
+
+
+def normalize_mcginley(raw: Any) -> dict[str, Any]:
+    return _normalize_block(raw, MCGINLEY_DEFAULTS, MCGINLEY_RANGES)
+
+
 def settings_path() -> Path:
     home = os.environ.get("TXCHART_HOME")
     base = Path(home) if home else Path.home() / ".txchart"
@@ -202,6 +232,8 @@ def normalize(raw: Any) -> dict[str, Any]:
         "ma": normalize_ma(raw.get("ma")),
         "rsi": normalize_rsi(raw.get("rsi")),
         "dmi": normalize_dmi(raw.get("dmi")),
+        "supertrend": normalize_supertrend(raw.get("supertrend")),
+        "mcginley": normalize_mcginley(raw.get("mcginley")),
         "theme": raw.get("theme") if raw.get("theme") in THEMES else "dark",
         "drawings": normalize_drawings(raw.get("drawings")),
     }
@@ -245,7 +277,7 @@ class SettingsStore:
                     if isinstance(it, dict) and it.get("period") in current:
                         current[it["period"]].update(it)
                 merged["ma"] = list(current.values())
-            for key in ("rsi", "dmi"):
+            for key in ("rsi", "dmi", "supertrend", "mcginley"):
                 if isinstance(patch.get(key), dict):
                     merged[key].update(patch[key])  # 只改有傳的欄位
             for key, values in (patch.get("params") or {}).items():
