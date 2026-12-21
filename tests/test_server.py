@@ -34,7 +34,8 @@ def test_broadcaster_coalesces_updates():
         msgs.append(q.get().decode())
     bars_msg = next(m for m in msgs if m.startswith("event: bars"))
     payload = json.loads(bars_msg.split("data: ", 1)[1])
-    assert sorted(x["tf"] for x in payload) == [1, 5, 10, 60]  # 每個週期只送最後狀態
+    tfs = [x["tf"] for x in payload]
+    assert sorted(tfs, key=str) == sorted([1, 5, 10, 15, 30, 60, 240, "D", "W", "M"], key=str)  # 每個週期只送最後狀態
     assert all(x["close"] == 2 for x in payload)
     assert any(m.startswith("event: status") for m in msgs)
 
@@ -48,6 +49,12 @@ def test_http_endpoints():
         assert data["tf"] == 5 and len(data["bars"]) == 6
         with urllib.request.urlopen(server.url + "api/status") as r:
             assert json.load(r)["symbol"] == "TXFL6"
+        with urllib.request.urlopen(server.url + "api/bars?tf=5") as r:
+            times = [b["time"] for b in json.load(r)["bars"]]
+        q = f"api/bar_pos?tf=5&ref={times[3]}&t={times[1] + 60},{times[0] - 600}"
+        with urllib.request.urlopen(server.url + q) as r:
+            data = json.load(r)
+        assert data["pos"] == [[-2, times[1], times[2]], None]
         with urllib.request.urlopen(server.url) as r:
             assert "台指期看盤" in r.read().decode()
     finally:

@@ -2,7 +2,8 @@
 
 日盤 08:45–13:45，夜盤 15:00–翌日 05:00（台北時間）。
 多分鐘 K 一律以「所屬盤別的開盤時間」為錨點切段，例如 60 分 K 日盤為
-08:45、09:45 … 12:45，夜盤為 15:00、16:00 … 04:00。收盤那一刻
+08:45、09:45 … 12:45，夜盤為 15:00、16:00 … 04:00；240 分 K 日盤為 08:45、12:45，
+夜盤為 15:00、19:00、23:00、03:00（每盤最後一根較短）。收盤那一刻
 （13:45:00、05:00:00）的成交（收盤集合競價）併入最後一根。
 """
 
@@ -20,7 +21,20 @@ DAY_CLOSE = time(13, 45)
 NIGHT_OPEN = time(15, 0)
 NIGHT_CLOSE = time(5, 0)
 
-TIMEFRAMES = (1, 5, 10, 60)
+TIMEFRAMES = (1, 5, 10, 15, 30, 60, 240)  # 分 K（近期由 1 分 K 合成，更早的由富果歷史 5 分 K 合成）
+PERIODS = ("D", "W", "M")  # 日 K、週 K、月 K（歷史用富果日 K，當天由 1 分 K 即時更新）
+ALL_TIMEFRAMES: tuple[int | str, ...] = (*TIMEFRAMES, *PERIODS)
+
+
+def parse_tf(value) -> int | str:
+    """把網址參數／設定值轉成週期：分 K 為整數，日週月為 "D"/"W"/"M"。不認得就丟 ValueError。"""
+    text = str(value).strip().upper()
+    if text in PERIODS:
+        return text
+    tf = int(text)
+    if tf not in TIMEFRAMES:
+        raise ValueError(f"不支援的週期：{value}")
+    return tf
 
 
 class Session(str, Enum):

@@ -17,6 +17,12 @@ _SYMBOL_RE = re.compile(r"^(?P<root>[A-Z]{3})(?P<month>[A-L])(?P<year>\d)$")
 # 結算日近月合約 13:30 收盤，之後改看下一個月份
 SETTLEMENT_CUTOFF = time(13, 30)
 
+# 看盤商品：台指期近月、日夜盤合併（XQ／三竹的 FITXN*1）。
+# 富果沒有這個代碼，對應方式：歷史 K 用富果近月連續 contractMonth=1!（日盤＋夜盤），
+# 即時與今日盤中資料用當下的近月合約（例：TXFL6）。
+DISPLAY_SYMBOL = "FITXN*1"
+NEAR_MONTH = "1!"
+
 
 @dataclass(frozen=True, slots=True)
 class Contract:

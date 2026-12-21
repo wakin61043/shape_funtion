@@ -120,3 +120,28 @@ class FugleGateway:
         bars = [candle_to_bar(x) for x in resp.get("data") or []]
         bars.sort(key=lambda b: b.time)
         return bars
+
+    def intraday_trades(self, symbol: str, session: Session = Session.DAY, limit: int = 100) -> list[dict]:
+        """最近的逐筆成交（舊→新），給成交明細一開始就有內容。查無資料回空陣列。"""
+        from fugle_marketdata import FugleAPIError
+
+        params: dict[str, Any] = {"symbol": symbol, "limit": limit}
+        if session is Session.NIGHT:
+            params["session"] = "afterhours"
+        try:
+            resp = self._futopt.intraday.trades(**params)
+        except FugleAPIError as exc:
+            if _is_not_found(exc):
+                return []
+            raise
+        out = []
+        for it in resp.get("data") or []:
+            if not it.get("price") or not it.get("size") or it.get("time") is None:
+                continue
+            out.append({
+                "time": parse_epoch(it["time"]), "price": float(it["price"]), "size": float(it["size"]),
+                "bid": float(it["bid"]) if it.get("bid") else None, "ask": float(it["ask"]) if it.get("ask") else None,
+                "serial": it.get("serial"), "night": session is Session.NIGHT,
+            })
+        out.sort(key=lambda x: (x["time"], x["serial"] or 0))
+        return out

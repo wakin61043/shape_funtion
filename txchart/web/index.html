@@ -12,6 +12,10 @@
 <link rel="icon" href="/icons/icon-192.png">
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
 <title>台指期看盤</title>
+<script>
+  // 先套用上次的配色，避免開啟時閃一下預設色
+  try { const t = localStorage.getItem('txchart-theme'); if (t) document.documentElement.dataset.theme = t; } catch (_) {}
+</script>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -25,27 +29,85 @@
     <button data-tf="1">1分</button>
     <button data-tf="5">5分</button>
     <button data-tf="10">10分</button>
+    <button data-tf="15">15分</button>
+    <button data-tf="30">30分</button>
     <button data-tf="60">60分</button>
+    <button data-tf="240">240分</button>
+    <button data-tf="D">日</button>
+    <button data-tf="W">週</button>
+    <button data-tf="M">月</button>
   </nav>
-  <div class="layers" id="layers" aria-label="分析圖層"></div>
-  <button id="gear" class="gear" type="button" aria-controls="panel" aria-expanded="false">⚙<span class="wide"> 分析</span>設定</button>
+  <div class="tools">
+    <button id="draw-toggle" class="gear" type="button" aria-controls="drawbar" aria-pressed="false" title="繪圖工具">✏<span class="wide"> 繪圖</span></button>
+    <button id="side-toggle" class="gear" type="button" aria-controls="side" aria-pressed="false" title="最佳五檔／成交明細">▤<span class="wide"> 五檔明細</span></button>
+    <button id="ob-open" class="gear ob-chip" type="button" aria-controls="orderbox" aria-expanded="false" title="00631L 當沖下單匣"><span class="wide">下單匣</span><span class="ob-narrow">下單</span></button>
+    <button id="gear" class="gear" type="button" aria-controls="panel" aria-expanded="false">⚙<span class="wide"> 分析設定</span></button>
+  </div>
   <div class="status"><span id="dot" class="dot"></span><span id="state">連線中</span><span id="clock" class="clock"></span></div>
 </header>
-<main id="chart-wrap">
+<main id="main">
+ <div id="drawbar" class="drawbar" role="toolbar" aria-label="繪圖工具" hidden></div>
+ <div id="chart-wrap">
   <div id="chart"></div>
   <div id="legend" class="legend"></div>
   <button id="anchor" class="anchor" type="button" hidden></button>
   <div id="empty" class="empty" hidden>尚無資料</div>
   <aside id="panel" class="panel" hidden aria-label="分析設定">
-    <div class="panel-head"><strong>分析設定</strong><button id="panel-close" class="link" type="button" aria-label="關閉">✕</button></div>
+    <div class="panel-head"><strong>設定</strong><button id="panel-close" class="link" type="button" aria-label="關閉">✕</button></div>
+    <div id="panel-screen"></div>
+    <div id="panel-general"></div>
+    <div id="panel-trend"></div>
+    <div id="panel-rsi"></div>
+    <div id="panel-dmi"></div>
     <div id="panel-body"></div>
     <p class="panel-note">修改會自動儲存，所有週期共用，下次開啟沿用。</p>
   </aside>
+  <aside id="orderbox" class="panel ob" hidden aria-label="下單匣">
+    <div class="panel-head"><strong>下單匣・00631L</strong><button id="ob-close" class="link" type="button" aria-label="關閉">✕</button></div>
+    <div class="ob-side" role="radiogroup" aria-label="方向">
+      <label><input type="radio" name="ob-side" value="long" checked>做多<small>先買後賣</small></label>
+      <label><input type="radio" name="ob-side" value="short">做空<small>先賣後買</small></label>
+    </div>
+    <div class="ob-grid">
+      <label>價格<input id="ob-price" type="number" inputmode="decimal" step="0.01" min="0"></label>
+      <label>張數<input id="ob-lots" type="number" inputmode="numeric" step="1" min="1"></label>
+    </div>
+    <dl class="ob-out">
+      <div><dt>總金額（含手續費與證交稅）</dt><dd id="ob-total">—</dd></div>
+      <div class="tp"><dt>停利價（扣費用後賺 2%）</dt><dd id="ob-tp">—</dd><dd id="ob-tp-sub" class="sub"></dd></div>
+      <div class="sl"><dt>停損價（含費用虧 1%）</dt><dd id="ob-sl">—</dd><dd id="ob-sl-sub" class="sub"></dd></div>
+    </dl>
+    <p id="ob-msg" class="ob-msg" role="status"></p>
+  </aside>
+ </div>
+ <div id="split-side" class="splitter split-v" role="separator" aria-orientation="vertical" aria-label="調整右側欄寬度" hidden></div>
+ <aside id="side" class="side" aria-label="最佳五檔與成交明細" hidden>
+  <section id="book" class="box book">
+    <div class="box-head"><strong>最佳五檔</strong><span id="book-time" class="muted"></span></div>
+    <div class="book-cols"><span>買量</span><span>買價</span><span>賣價</span><span>賣量</span></div>
+    <div id="book-rows" class="book-rows"></div>
+    <div id="book-sum" class="book-sum"></div>
+  </section>
+  <div id="split-book" class="splitter split-h" role="separator" aria-orientation="horizontal" aria-label="調整五檔高度"></div>
+  <section id="tape" class="box tape">
+    <div class="box-head"><strong>成交明細</strong><span id="tape-count" class="muted"></span></div>
+    <div class="tape-cols"><span>時間</span><span>成交價</span><span>單量</span></div>
+    <div id="tape-rows" class="tape-rows"></div>
+  </section>
+ </aside>
 </main>
 <footer class="foot">圖表元件：<a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts™</a></footer>
 <script src="vendor/lightweight-charts.standalone.production.js"></script>
 <script src="app.js"></script>
 <script src="overlays.js"></script>
+<script src="ma.js"></script>
+<script src="trend.js"></script>
+<script src="rsi.js"></script>
+<script src="dmi.js"></script>
+<script src="wake.js"></script>
+<script src="depth.js"></script>
+<script src="draw.js"></script>
+<script src="order.js"></script>
 <script>
   // 網頁版：註冊 service worker，手機才能「加到主畫面」當 App 開
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('/sw.js');
