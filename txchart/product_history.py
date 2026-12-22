@@ -5,6 +5,7 @@
 - 期貨、選擇權：以「商品＋到期月份」查，日盤、夜盤分開；選擇權另給履約價與買賣權。
 - 股票、ETF、權證、指數：直接用代碼查，只有日盤。
 - 單位：股票、ETF、權證統一成「張」（富果分 K 是張、日 K 是股），興櫃是股，指數是成交金額（億元）。
+- 權證：富果沒有歷史 K（一律 404），只有當天。
 - 收盤集合競價那一分鐘（股票 13:30）併入最後一根，與即時成交的算法相同。
 
 富果歷史行情每分鐘只能查 60 次，所以由新往舊抓，抓到上市之前（連續沒有資料）就停；
@@ -39,6 +40,7 @@ FIRST_MINUTE_STOCK = date(2023, 5, 23)
 FIRST_MINUTE_FUTOPT = date(2017, 6, 1)
 DAILY_CHUNK = 360  # 單次查詢要小於一年
 REFRESH_DAYS = 14
+NO_HISTORY = ("warrant",)  # 富果沒有歷史 K 的種類
 EMPTY_MONTHS = 2  # 連續幾個月沒有分 K 就當作已經抓到上市之前
 
 
@@ -69,7 +71,7 @@ class ProductHistory:
         return _times(bars, 1e-3) if daily and not self.emerging else bars
 
     def _fetch_option(self, gw, start, end, tf, session) -> list[Bar]:
-        """代碼裡的五位履約價沒有標小數點（指數選擇權是整數，股票選擇權可能有小數）：第一次依序試出來。"""
+        """履約價以合約名稱為準；名稱裡沒有時，依代碼的五位數推測小數點位置，第一次依序試出來。"""
         for strike in (self._strike,) if self._strike is not None else self.inst.strikes:
             bars = gw.historical_candles(self.inst.product, self.inst.contract_month, start, end, tf, session,
                                          strike=strike, call_put=self.inst.call_put)
@@ -96,6 +98,8 @@ class ProductHistory:
     def recent(self, live_symbol: str, days: int, today: date | None = None) -> list[Bar]:
         """最近 days 天的 1 分 K（歷史＋今天）。"""
         today = today or datetime.now(TAIPEI).date()
+        if self.inst.kind in NO_HISTORY:
+            return self.today(live_symbol)
         merged: dict[datetime, Bar] = {}
         for s, e in _date_chunks(today - timedelta(days=days), today, 7 if self.inst.derivative else 90):
             for session in self.sched.sessions:
@@ -113,6 +117,8 @@ class ProductHistory:
     # ---- 日 K --------------------------------------------------------------
     def daily(self, gw=None, path: Path | None = None, today: date | None = None) -> tuple[dict, dict]:
         """(日盤日 K, 夜盤日 K)，各為 date → Bar。中途失敗就用已經抓到的，下次再補。"""
+        if self.inst.kind in NO_HISTORY:
+            return {}, {}
         gw = gw or self.gw
         path = path or cache_file(self.inst, "daily")
         today = today or datetime.now(TAIPEI).date()
@@ -128,6 +134,7 @@ class ProductHistory:
             first = FIRST_NIGHT if session is Session.NIGHT else FIRST_DAILY.get(self.inst.kind, FIRST_DAILY_DEFAULT)
             if self.inst.start:
                 first = max(first, self.inst.start)
+                bars = {d: b for d, b in bars.items() if d >= first}  # 代碼會重複使用，丟掉以前同代碼合約的
             if checked:
                 first = max(first, checked - timedelta(days=REFRESH_DAYS))
             end = today
@@ -160,6 +167,8 @@ class ProductHistory:
     def intraday(self, gw=None, days: int = HISTORY_DAYS, today: date | None = None,
                  path_for: Callable[[date], Path] | None = None) -> list[Bar]:
         """已結束的月份存快取。中途失敗就用已經抓到的，下次再補。"""
+        if self.inst.kind in NO_HISTORY:
+            return []
         gw = gw or self.gw
         today = today or datetime.now(TAIPEI).date()
         path_for = path_for or (lambda m: cache_file(self.inst, f"5m_{m:%Y-%m}"))

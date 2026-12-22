@@ -89,7 +89,7 @@
     } else if (!items.length) {
       const lost = d.failed.includes(KINDS.find((k) => k[0] === kind)[1]);
       say(lost ? '這類商品的清單下載失敗，可能是富果方案沒有權限' : '找不到符合的商品');
-    } else say(d.total > d.items.length ? `共 ${d.total.toLocaleString('en-US')} 項，顯示前 ${d.items.length} 項，可以再多打幾個字` : '');
+    } else say(d.total > d.items.length ? `共 ${d.total.toLocaleString('en-US')} 項，顯示前 ${d.items.length} 項，可以再多打幾個字` : kind === 'warrant' ? '權證沒有歷史 K 線，只有當天走勢' : '');
   }
 
   async function choose(it) {

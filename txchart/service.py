@@ -13,17 +13,16 @@ from __future__ import annotations
 import logging
 import threading
 from collections import Counter
-from dataclasses import replace
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 
 from .contracts import DISPLAY_SYMBOL, SETTLEMENT_CUTOFF, Contract, pick_front_month
 from .fugle_api import Cancelled, FugleGateway, explain_error, parse_iso
 from .daily_history import load_daily_history
 from .intraday_history import load_intraday_history
 from .history import fetch_today, load_minutes
-from .instruments import KIND_LABELS, TXF, Instrument
+from .instruments import KIND_LABELS, TXF, Instrument, with_details
 from .live import Book, LiveFeed, Trade
-from .product_history import ProductHistory
+from .product_history import NO_HISTORY, ProductHistory
 from .sessions import (
     EMERGING_SCHEDULE, STOCK_SCHEDULE, TAIPEI, TIMEFRAMES, TX_SCHEDULE, Schedule, Session, bucket_start, current_session,
     session_of,
@@ -32,6 +31,9 @@ from .store import CandleStore
 from .tape import MarketTape
 
 log = logging.getLogger(__name__)
+
+
+NO_EXPIRY = date.max  # 股票、指數等沒有到期日的商品
 
 
 def session_label(schedule: Schedule = TX_SCHEDULE) -> str:
@@ -56,6 +58,7 @@ def describe(inst: Instrument, schedule: Schedule, decimals: int) -> dict:
         "decimals": decimals,
         "schedule": schedule.to_json(),
         "depth": inst.kind != "index",  # 有沒有最佳五檔與成交明細
+        "note": "富果沒有提供權證的歷史 K 線，開盤後有成交才會畫出當天走勢" if inst.kind in NO_HISTORY else None,
     }
 
 
@@ -74,6 +77,7 @@ class MarketDataService:
         self._roll_thread: threading.Thread | None = None
         self._daily_thread: threading.Thread | None = None
         self._backfilled = False  # 第一次回補完成了沒
+        self._partial_minute: datetime | None = None  # 連線當下那一分鐘：連線前的成交沒收到，走完後用 API 的 K 補正
         self.roll_cutoff = SETTLEMENT_CUTOFF  # 結算日這個時間之後改看下一個月份
 
     # ---- 生命週期 ---------------------------------------------------------
@@ -106,7 +110,7 @@ class MarketDataService:
     # ---- 內部 -------------------------------------------------------------
     def _load_contract(self) -> None:
         contract = self._resolve()
-        log.info("近月合約：%s（到期 %s）", contract.symbol, contract.end_date)
+        log.info("合約：%s%s", contract.symbol, "" if contract.end_date == NO_EXPIRY else f"（到期 {contract.end_date}）")
         if self._feed:
             self._feed.stop()
         self.contract = contract
@@ -196,6 +200,7 @@ class MarketDataService:
         with self._lock:
             pending, self._buffer = self._buffer or [], None
             self._backfilled = True
+            self._partial_minute = now_minute
         if now_minute is None and completed:
             # 已收盤：最後一根（含收盤集合競價）API 都有了，暫存的收盤成交不要再算一次
             pending = [t for t in pending if (bucket_start(t.time, 1, self.store.schedule) or t.time) > completed[-1].time]
@@ -211,12 +216,31 @@ class MarketDataService:
                 return
         self.store.apply_trade(trade.time, trade.price, trade.size)
 
+    def _fix_partial_minute(self, now: datetime) -> None:
+        """連線當下那一分鐘走完後，用 API 完成的 1 分 K 覆蓋（開盤價、高低、量才完整）。"""
+        minute = self._partial_minute
+        if minute is None or self.contract is None or now < minute + timedelta(seconds=75):  # 多等 15 秒讓 API 更新
+            return
+        if now > minute + timedelta(minutes=5) or session_of(now, self.store.schedule) is None:
+            self._partial_minute = None  # 一直拿不到，或已收盤（最後一根要含集合競價，不能只用單一根覆蓋）
+            return
+        bar = next((b for b in self._fetch_today(self.contract) if b.time == minute), None)
+        if bar is None:
+            return
+        self.store.upsert_minute(bar)
+        if self._partial_minute == minute:  # 期間沒有重新連線
+            self._partial_minute = None
+
     def _watch_roll(self) -> None:
         while not self._stop.wait(30):
             c = self.contract
             if c is None:
                 continue
             now = datetime.now(TAIPEI)
+            try:
+                self._fix_partial_minute(now)
+            except Exception:  # noqa: BLE001
+                log.warning("連線那一分鐘補正失敗，稍後再試", exc_info=True)
             if now.date() > c.end_date or (
                 now.date() == c.end_date and now.timetz().replace(tzinfo=None) >= self.roll_cutoff
             ):
@@ -254,9 +278,6 @@ def _decimals(*prices) -> int:
         text = f"{float(p):.4f}".rstrip("0")
         out = max(out, len(text) - text.index(".") - 1)
     return out
-
-
-NO_EXPIRY = date.max
 
 
 class ProductService(MarketDataService):
@@ -348,9 +369,9 @@ class ProductService(MarketDataService):
             mine = items.get(self.inst.symbol)
             if mine is None:
                 raise LookupError("富果查不到這個合約（可能已到期）")
-            contract = Contract(self.inst.symbol, NO_EXPIRY)
-            if mine.get("startDate"):
-                self.inst = replace(self.inst, start=date.fromisoformat(mine["startDate"][:10]))
+            end = mine.get("endDate") or mine.get("settlementDate")
+            contract = Contract(self.inst.symbol, date.fromisoformat(end[:10]) if end else NO_EXPIRY)
+            self.inst = with_details(self.inst, mine)
         name = str(mine.get("name") or "")
         if self.inst.continuous:
             name = name.rstrip("0123456789") or self.inst.name  # 「台積電期貨017」→「台積電期貨」
@@ -417,11 +438,12 @@ class ProductService(MarketDataService):
     def _watch_roll(self) -> None:
         if self.inst.continuous:
             return super()._watch_roll()
-        if self.inst.derivative:
-            return None
         while not self._stop.wait(30):
             try:
-                self._refresh_stock(datetime.now(TAIPEI))
+                now = datetime.now(TAIPEI)
+                self._fix_partial_minute(now)
+                if not self.inst.derivative:
+                    self._refresh_stock(now)
             except Exception:  # noqa: BLE001
                 log.warning("%s 定時更新失敗", self.inst.symbol, exc_info=True)
         return None
