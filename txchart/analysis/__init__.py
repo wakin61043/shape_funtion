@@ -11,6 +11,7 @@ from typing import Any
 
 from ..models import Bar
 from . import confluence, fibonacci, fvg, liquidity, order_blocks, patterns, premium_discount, sr_zones, structure, vwap
+from .market import Market, use
 from .shapes import Shape
 
 
@@ -137,12 +138,16 @@ MODULES: dict[str, Module] = {
 }
 
 
-def run(bars: Sequence[Bar], enabled: Sequence[str], params: dict[str, dict] | None = None) -> dict[str, list[Shape]]:
+def run(
+    bars: Sequence[Bar], enabled: Sequence[str], params: dict[str, dict] | None = None, market: Market | None = None
+) -> dict[str, list[Shape]]:
+    """market：商品的交易時段與價格小數位，沒給就是台指期。"""
     params = params or {}
     out: dict[str, list[Shape]] = {}
-    for key in enabled:
-        mod = MODULES.get(key)
-        if mod is None:
-            continue
-        out[key] = mod.fn(bars, **mod.clean(params.get(key)))
+    with use(market):
+        for key in enabled:
+            mod = MODULES.get(key)
+            if mod is None:
+                continue
+            out[key] = mod.fn(bars, **mod.clean(params.get(key)))
     return out

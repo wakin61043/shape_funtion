@@ -1,4 +1,4 @@
-/* 台指期看盤前端：K 線＋成交量，SSE 即時更新。步驟三的分析圖層會掛在 window.txchart 上。 */
+/* 看盤前端：K 線＋成交量，SSE 即時更新，可切換商品（預設台指期）。分析圖層等其他程式掛在 window.txchart 上。 */
 (() => {
   const LWC = window.LightweightCharts;
   // 配色取自 CSS 變數（style.css 依 data-theme 切換），換配色時重新套用到圖表
@@ -10,8 +10,19 @@
   let tf = 5; // 分 K 為數字，日／週／月 K 為 'D'／'W'／'M'
   const parseTf = (v) => (/^\d+$/.test(String(v)) ? Number(v) : String(v));
   const isPeriod = (t = tf) => typeof t === 'string';
-  let prevClose = null; // 上一盤收盤，用來算漲跌
+  let prevClose = null; // 上一盤收盤（股票類為今天的參考價），用來算漲跌
   let lastBar = null;
+
+  // ---- 目前商品 ------------------------------------------------------------
+  // 代號格式見 instruments.py（F:TXF 台指期、S:2330 台積電…），每台裝置各自記住；viewer 讓程式知道哪個視窗換了商品
+  const DEFAULT_SYMBOL = 'F:TXF', SYMBOL_KEY = 'txchart-symbol';
+  const TX_SCHEDULE = { day: [31500, 49500], night: [54000, 18000] };
+  const viewer = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  let symbolId = DEFAULT_SYMBOL;
+  try { symbolId = localStorage.getItem(SYMBOL_KEY) || DEFAULT_SYMBOL; } catch (_) {}
+  let info = { id: symbolId, decimals: 0, schedule: TX_SCHEDULE, depth: true }; // 商品資訊（來自 /api/status）
+  const api = (path) => `${path}${path.includes('?') ? '&' : '?'}s=${encodeURIComponent(symbolId)}`;
+  const trim = (v, digits) => Number(v.toFixed(digits)); // 去掉浮點誤差
 
   const WEEK = '日一二三四五六';
   const fmtTime = (t) => {
@@ -77,14 +88,27 @@
     if (!b) { legend.innerHTML = ''; return; }
     const cls = b.close >= b.open ? 'up' : 'down';
     legend.innerHTML = `<b>${fmtTime(b.time)}</b>開 <b>${b.open}</b>高 <b>${b.high}</b>低 <b>${b.low}</b>` +
-      `收 <b class="${cls}">${b.close}</b>量 <b>${b.volume}</b>` +
+      `收 <b class="${cls}">${b.close}</b>` +
+      (info.kind === 'index' ? `額 <b>${trim(b.volume, 1)} 億</b>` : `量 <b>${trim(b.volume, 3)}</b>`) +
       window.txchart.legendExtras.map((fn) => fn(b.time)).join('');
   }
   const barsByTime = new Map();
   let times = []; // 目前週期 K 棒時間（遞增），給繪圖工具換算座標
   let shownTf = null; // times／圖上 K 棒是哪個週期的（切換週期、資料還沒回來前與 tf 不同）
   let hoverTime = null; // 游標所在的 K；null 表示顯示最新一根
-  const refreshLegend = () => showLegend((hoverTime !== null && barsByTime.get(hoverTime)) || lastBar);
+  // 整批換資料時，圖表會在各指標算到一半就通知游標位置，這時候先不更新圖例，全部算完再更新
+  let reloading = false;
+  const refreshLegend = () => { if (!reloading) showLegend((hoverTime !== null && barsByTime.get(hoverTime)) || lastBar); };
+  function setBars(bars, place = () => {}) { // place：放好 K 棒後調整畫面位置
+    reloading = true;
+    try {
+      candles.setData(bars);
+      volume.setData(bars.map(volPoint));
+      place();
+      window.txchart.onReload.forEach((fn) => fn(tf, bars));
+    } finally { reloading = false; }
+    refreshLegend();
+  }
   chart.subscribeCrosshairMove((p) => {
     hoverTime = p && p.time !== undefined ? p.time : null;
     refreshLegend();
@@ -96,17 +120,27 @@
     if (!b) return;
     lastEl.textContent = b.close;
     const ref = prevClose ?? b.open;
-    const d = b.close - ref;
+    const d = trim(b.close - ref, info.decimals);
     const cls = d > 0 ? 'up' : d < 0 ? 'down' : '';
     lastEl.className = 'price ' + cls;
     chgEl.className = 'chg ' + cls;
     chgEl.textContent = `${d > 0 ? '▲' : d < 0 ? '▼' : ''}${Math.abs(d)}（${(d / ref * 100).toFixed(2)}%）`;
   }
 
-  // 上一盤收盤：用 1 分 K 找最後一根之前、時間差超過 60 分鐘的那根（換盤的缺口）
+  // 某個時間屬於哪一盤（回傳開盤時間）
+  function sessionStart(t) {
+    const DAY = 86400, tod = t % DAY, d0 = t - tod, { day, night } = info.schedule;
+    if (tod >= day[0] && tod <= day[1]) return d0 + day[0];
+    if (night && tod >= night[0]) return d0 + night[0];
+    if (night && tod <= night[1]) return d0 - DAY + night[0];
+    return t;
+  }
+  // 上一盤收盤：用 1 分 K 找最後一根所屬那盤之前的那根
   function computePrevClose(bars) {
-    for (let i = bars.length - 1; i > 0; i--) {
-      if (bars[i].time - bars[i - 1].time > 3600) return bars[i - 1].close;
+    if (!bars.length) return null;
+    const cur = sessionStart(bars[bars.length - 1].time);
+    for (let i = bars.length - 1; i >= 0; i--) {
+      if (sessionStart(bars[i].time) !== cur) return bars[i].close;
     }
     return null;
   }
@@ -132,8 +166,12 @@
     const want = tf;
     const seq = ++loadSeq;
     const limit = keepView ? Math.max(PAGE, times.length) : PAGE; // 已往左載入的部分保留
-    const res = await fetch(`/api/bars?tf=${tf}&limit=${limit}`);
+    const res = await fetch(api(`/api/bars?tf=${tf}&limit=${limit}`));
     if (needLogin(res)) return;
+    if (!res.ok) { // 例如同時開太多商品
+      showEmpty((await res.json().catch(() => ({}))).error || '載入失敗');
+      return;
+    }
     const { bars, more } = await res.json();
     if (want !== tf || seq !== loadSeq) return; // 載入途中又切換了週期
     hasMore = !!more;
@@ -142,22 +180,20 @@
     bars.forEach((b) => barsByTime.set(b.time, b));
     times = bars.map((b) => b.time);
     shownTf = tf;
-    candles.setData(bars);
-    volume.setData(bars.map(volPoint));
     lastBar = bars[bars.length - 1] || null;
-    document.getElementById('empty').hidden = bars.length > 0;
-    if (anchor && bars.length) {
-      let from;
-      if (anchor.atEnd) from = bars.length - anchor.fromEnd;
-      else {
-        const j = times.findIndex((t) => t >= anchor.time);
-        from = (j < 0 ? bars.length - 1 : j) + anchor.frac;
-      }
-      ts.setVisibleLogicalRange({ from, to: from + anchor.width });
-    } else if (bars.length) ts.setVisibleLogicalRange({ from: bars.length - visibleBars(), to: bars.length + 6 });
-    showLegend(lastBar);
+    showEmpty();
     showQuote(lastBar);
-    window.txchart.onReload.forEach((fn) => fn(tf, bars));
+    setBars(bars, () => {
+      if (anchor && bars.length) {
+        let from;
+        if (anchor.atEnd) from = bars.length - anchor.fromEnd;
+        else {
+          const j = times.findIndex((t) => t >= anchor.time);
+          from = (j < 0 ? bars.length - 1 : j) + anchor.frac;
+        }
+        ts.setVisibleLogicalRange({ from, to: from + anchor.width });
+      } else if (bars.length) ts.setVisibleLogicalRange({ from: bars.length - visibleBars(), to: bars.length + 6 });
+    });
     maybeLoadOlder();
   }
 
@@ -167,7 +203,7 @@
     loadingOlder = true;
     const want = tf, seq = loadSeq, first = times[0];
     try {
-      const res = await fetch(`/api/bars?tf=${tf}&limit=${PAGE}&before=${first}`);
+      const res = await fetch(api(`/api/bars?tf=${tf}&limit=${PAGE}&before=${first}`));
       if (needLogin(res)) return;
       const { bars: older, more } = await res.json();
       if (want !== tf || seq !== loadSeq || times[0] !== first) return;
@@ -178,10 +214,9 @@
       add.forEach((b) => barsByTime.set(b.time, b));
       const all = window.txchart.bars();
       times = all.map((b) => b.time);
-      candles.setData(all);
-      volume.setData(all.map(volPoint));
-      if (range) chart.timeScale().setVisibleLogicalRange({ from: range.from + add.length, to: range.to + add.length });
-      window.txchart.onReload.forEach((fn) => fn(tf, all));
+      setBars(all, () => {
+        if (range) chart.timeScale().setVisibleLogicalRange({ from: range.from + add.length, to: range.to + add.length });
+      });
     } catch (_) {
       // 網路暫時失敗：下次拖動再試
     } finally {
@@ -197,8 +232,11 @@
 
   async function loadPrevClose() {
     try {
-      const res = await fetch('/api/bars?tf=1&limit=3000');
-      prevClose = computePrevClose((await res.json()).bars);
+      const want = symbolId;
+      const res = await fetch(api('/api/bars?tf=1&limit=3000'));
+      const { bars } = await res.json();
+      if (want !== symbolId) return;
+      prevClose = info.reference ?? computePrevClose(bars);
       showQuote(lastBar);
     } catch (_) {}
   }
@@ -217,7 +255,7 @@
       if (!times.length || b.time > times[times.length - 1]) times.push(b.time);
       barsByTime.set(b.time, b);
       lastBar = b;
-      document.getElementById('empty').hidden = true;
+      emptyEl.hidden = true;
     }
     showQuote(lastBar);
     refreshLegend();
@@ -227,6 +265,13 @@
   function scheduleReload() {
     clearTimeout(reloadTimer);
     reloadTimer = setTimeout(() => load(true), 300);
+  }
+
+  // 沒有 K 棒時顯示原因：載入中、沒有權限、近期沒有成交
+  const emptyEl = document.getElementById('empty');
+  function showEmpty(text) {
+    emptyEl.hidden = barsByTime.size > 0;
+    emptyEl.textContent = text || (info.state === 'error' ? info.message : info.state === 'loading' ? '載入中…' : '尚無資料');
   }
 
   // ---- 週期切換 -------------------------------------------------------------
@@ -246,7 +291,7 @@
     if (serverTf !== undefined && parseTf(serverTf) !== tf) selectTf(parseTf(serverTf), false);
   }
   document.addEventListener('keydown', (e) => {
-    if (e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) || document.querySelector('dialog[open]')) return;
     // 數字鍵 1～9 依序切換畫面上顯示的週期
     const shown = tfBtns.filter((b) => !b.hidden);
     const i = Number(e.key) - 1;
@@ -255,18 +300,72 @@
 
   // ---- 狀態與 SSE -----------------------------------------------------------
   const dot = document.getElementById('dot'), stateEl = document.getElementById('state');
-  const STATE = { live: '即時', connecting: '連線中', demo: '示範模式', off: '與程式斷線' };
+  const STATE = { live: '即時', connecting: '連線中', loading: '載入中', error: '無法載入', demo: '示範模式', off: '與程式斷線' };
   const SESSION = { day: '日盤', night: '夜盤', closed: '休市', demo: '' };
   function showStatus(s) {
+    if (s.id && s.id !== symbolId) return; // 切換商品前的舊訊息
     if (s.symbol) {
-      const el = document.getElementById('symbol');
-      el.textContent = s.symbol;
-      el.title = s.contract ? `目前近月合約 ${s.contract}` : '';
+      document.getElementById('symbol').textContent = s.symbol;
+      document.getElementById('symname').textContent = symbolId === DEFAULT_SYMBOL ? '' : s.name || ''; // FITXN*1 不用再寫名稱
+      document.getElementById('sym-open').title = '切換商品（按 / 鍵）' + (s.contract ? `，目前近月合約 ${s.contract}` : '');
+      document.title = `${s.symbol} ${s.name || ''}・看盤`;
+      applyInfo(s);
     }
-    dot.className = 'dot ' + (s.state === 'live' ? 'live' : s.state === 'demo' ? 'demo' : s.state === 'off' ? 'off' : '');
+    dot.className = 'dot ' + (s.state === 'live' ? 'live' : s.state === 'demo' ? 'demo' : ['off', 'error'].includes(s.state) ? 'off' : '');
     const sess = SESSION[s.session] ?? '';
     stateEl.textContent = (STATE[s.state] || s.state) + (sess ? `・${sess}` : '');
   }
+  // 套用商品資訊：小數位、交易時段、參考價
+  function applyInfo(s) {
+    const changed = s.decimals !== info.decimals || JSON.stringify(s.schedule) !== JSON.stringify(info.schedule);
+    const moved = s.reference != null && s.reference !== info.reference;
+    info = { decimals: 0, schedule: TX_SCHEDULE, depth: true, ...s };
+    if (changed) {
+      candles.applyOptions({ priceFormat: { type: 'price', precision: info.decimals, minMove: 10 ** -info.decimals } });
+      window.txchart.onInfo.forEach((fn) => fn(info));
+    }
+    if (moved) { prevClose = info.reference; showQuote(lastBar); }
+    if (!barsByTime.size) showEmpty();
+  }
+
+  // 切換商品。成功時先呼叫 onSwitched 再載入 K 棒、回傳 null；失敗回傳錯誤訊息（留在原商品）
+  async function selectSymbol(id, onSwitched = () => {}) {
+    if (id === symbolId) { onSwitched(); return null; }
+    if (es) { es.close(); es = null; } // 先停掉，免得自動重連又把舊商品接回來
+    let s = null, error = null;
+    try {
+      const res = await openSymbol(id);
+      if (needLogin(res)) return null;
+      s = await res.json();
+      if (!res.ok) error = s.error || '無法切換';
+    } catch (_) { error = '與程式斷線，無法切換'; }
+    if (error) { connect(); return error; }
+    onSwitched();
+    symbolId = id;
+    try { localStorage.setItem(SYMBOL_KEY, id); } catch (_) {}
+    // 清掉舊商品的畫面
+    loadSeq++;
+    barsByTime.clear();
+    times = [];
+    shownTf = null;
+    lastBar = prevClose = hoverTime = null;
+    hasMore = false;
+    lastEl.textContent = '—';
+    lastEl.className = 'price';
+    chgEl.textContent = '';
+    showStatus(s);
+    showEmpty();
+    setBars([]);
+    window.txchart.onSymbol.forEach((fn) => fn(id, info));
+    connect();
+    await load();
+    loadPrevClose();
+    return null;
+  }
+  const openSymbol = (id) => fetch('/api/open', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ s: id, c: viewer }),
+  });
+
   setInterval(() => {
     const d = new Date(Date.now() + 8 * 3600e3);
     document.getElementById('clock').textContent = d.toISOString().slice(11, 19);
@@ -276,10 +375,14 @@
   let es = null;
   function connect() {
     if (es) es.close();
-    es = new EventSource('/api/stream');
+    es = new EventSource(api(`/api/stream?c=${viewer}`));
     window.txchart.stream = es;
     if (window.txchart.onStream) window.txchart.onStream(es); // 五檔／成交明細
-    es.addEventListener('open', () => { if (connectedOnce) load(true); connectedOnce = true; });
+    es.addEventListener('open', () => {
+      // 重新連線後補齊；剛切換的商品可能在推送接上之前就載入完了，圖還是空的也再抓一次
+      if (connectedOnce || !barsByTime.size) { load(true); loadPrevClose(); }
+      connectedOnce = true;
+    });
     es.addEventListener('bars', (e) => applyBars(JSON.parse(e.data)));
     es.addEventListener('reset', (e) => {
       // 只有部分週期重算（日週月 K、或歷史分 K 下載完成）時，其他週期的畫面不必重載
@@ -292,7 +395,7 @@
     es.addEventListener('error', () => {
       showStatus({ state: 'off' });
       // 網頁版：可能是登入過期（401），檢查一下，需要就回登入頁
-      fetch('/api/status').then(needLogin).catch(() => {});
+      fetch(api('/api/status')).then(needLogin).catch(() => {});
     });
   }
 
@@ -311,7 +414,7 @@
   });
   // 雲端免費主機一段時間沒有請求會休眠；畫面開著時每 4 分鐘問一下狀態，讓它保持醒著
   setInterval(() => {
-    if (document.visibilityState === 'visible') fetch('/api/status').then(needLogin).catch(() => {});
+    if (document.visibilityState === 'visible') fetch(api('/api/status')).then(needLogin).catch(() => {});
   }, 4 * 60e3);
 
   // 設定存在程式端的 settings.json，所有視窗共用、重開沿用。
@@ -358,6 +461,10 @@
     get chartTimes() { return times; }, // 目前週期所有 K 棒時間（遞增）
     get chartTf() { return shownTf; }, // chartTimes 是哪個週期的
     barAt: (t) => barsByTime.get(t),
+    // 商品：api() 替網址加上目前商品；onSymbol 切換商品後、onInfo 小數位或交易時段改變後呼叫
+    api, selectSymbol, onSymbol: [], onInfo: [], DEFAULT_SYMBOL,
+    get symbolId() { return symbolId; }, get info() { return info; },
+    get digits() { return Math.max(1, info.decimals); }, // 均線等計算值顯示到小數幾位
   };
 
   (async () => {
@@ -368,6 +475,17 @@
     if (s) showTfs(s.tfs);
     if (s) applyTheme(s.theme);
     markTf();
+    if (symbolId !== DEFAULT_SYMBOL) {
+      // 上次看的商品打不開（例如同時開太多）就回到台指期
+      let ok = false;
+      try {
+        const res = await openSymbol(symbolId);
+        ok = res.ok;
+        if (ok) showStatus(await res.json());
+      } catch (_) {}
+      if (!ok) symbolId = DEFAULT_SYMBOL;
+    }
+    window.txchart.onSymbol.forEach((fn) => fn(symbolId, info));
     await load();
     loadPrevClose();
     connect();

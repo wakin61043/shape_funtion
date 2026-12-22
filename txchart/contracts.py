@@ -12,7 +12,7 @@ from datetime import date, datetime, time
 from .sessions import TAIPEI, to_taipei
 
 MONTH_CODES = "ABCDEFGHIJKL"
-_SYMBOL_RE = re.compile(r"^(?P<root>[A-Z]{3})(?P<month>[A-L])(?P<year>\d)$")
+_SYMBOL_RE = re.compile(r"^(?P<root>[A-Z][A-Z0-9]{2})(?P<month>[A-L])(?P<year>\d)$")
 
 # 結算日近月合約 13:30 收盤，之後改看下一個月份
 SETTLEMENT_CUTOFF = time(13, 30)
@@ -53,7 +53,9 @@ def is_monthly_future(symbol: str, root: str = "TXF") -> bool:
     return bool(m) and m["root"] == root
 
 
-def pick_front_month(tickers: list[dict], now: datetime | None = None, root: str = "TXF") -> Contract:
+def pick_front_month(
+    tickers: list[dict], now: datetime | None = None, root: str = "TXF", cutoff: time = SETTLEMENT_CUTOFF
+) -> Contract:
     """從富果 intraday/tickers 回傳的 data 中選出近月合約。"""
     now = to_taipei(now or datetime.now(TAIPEI))
     today = now.date()
@@ -69,7 +71,7 @@ def pick_front_month(tickers: list[dict], now: datetime | None = None, root: str
         if c.end_date > today:
             return True
         if c.end_date == today:
-            return now.timetz().replace(tzinfo=None) < SETTLEMENT_CUTOFF
+            return now.timetz().replace(tzinfo=None) < cutoff
         return False
 
     live = sorted((c for c in contracts if still_trading(c)), key=lambda c: c.end_date)

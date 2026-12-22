@@ -13,7 +13,7 @@
   const lines = new Map(); // period → LineSeries
 
   const maList = () => (settings && settings.ma) || [];
-  const round = (v) => Math.round(v * 100) / 100;
+  const round = (v) => Number(v.toFixed(tx.digits + 1));
 
   // 以 i 為最後一根的 n 期平均；資料不足回傳 null
   function avgAt(i, n) {
@@ -77,7 +77,7 @@
     if (i === undefined) return '';
     return maList().filter((m) => m.on).map((m) => {
       const v = avgAt(i, m.period);
-      return v === null ? '' : `<span class="ma-val" style="color:${m.color}">MA${m.period} <b style="color:${m.color}">${v.toFixed(1)}</b></span>`;
+      return v === null ? '' : `<span class="ma-val" style="color:${m.color}">MA${m.period} <b style="color:${m.color}">${v.toFixed(tx.digits)}</b></span>`;
     }).join('');
   });
 

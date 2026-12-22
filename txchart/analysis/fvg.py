@@ -19,6 +19,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from ..models import Bar
+from .market import rnd
 from .shapes import Box, HLine, Shape
 from .swings import atr
 
@@ -109,7 +110,7 @@ def shapes(
             out.append(Box(start, None, top, bottom, "fvg-bull" if bullish else "fvg-bear",
                            ("多方FVG" if bullish else "空方FVG") + ("（部分回補）" if partial else "")))
             if show_ce:
-                out.append(HLine(start, None, round(g.ce, 1), "fvg-ce", "", dashed=True))
+                out.append(HLine(start, None, rnd(g.ce), "fvg-ce", "", dashed=True))
     if show_ifvg:
         for was_bull in (True, False):
             inv = [g for g in gaps if g.bullish == was_bull and g.inverted_index is not None and g.dead_index is None]

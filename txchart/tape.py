@@ -12,7 +12,7 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
-from .sessions import TAIPEI, session_of
+from .sessions import TAIPEI, TX_SCHEDULE, Schedule, session_of
 
 MAX_TRADES = 200  # 伺服器保留的筆數；前端最多顯示 100 筆
 
@@ -45,7 +45,8 @@ def _levels(raw: Any) -> list[list[float]]:
 
 
 class MarketTape:
-    def __init__(self, max_trades: int = MAX_TRADES):
+    def __init__(self, max_trades: int = MAX_TRADES, schedule: Schedule = TX_SCHEDULE):
+        self.schedule = schedule
         self._lock = threading.Lock()
         self._book: dict[str, Any] | None = None
         self._trades: deque[dict[str, Any]] = deque(maxlen=max_trades)
@@ -69,7 +70,7 @@ class MarketTape:
     def _make(self, ts, price, size, bid, ask, serial, night) -> tuple[tuple | None, dict]:
         key = None
         if serial is not None:
-            win = session_of(ts)
+            win = session_of(ts, self.schedule)
             key = (win.start if win else None, bool(night), int(serial))
         row = {"t": _hms(ts), "p": float(price), "q": float(size), "s": trade_side(float(price), bid, ask)}
         return key, row

@@ -15,7 +15,8 @@
      "mcginley": {"on": true, "period": 14, "color": "#2979ff", "width": 2},  # McGinley Dynamic（主圖）
      "theme": "dark",                            # 配色：dark（預設深色）、klein（克萊茵藍＋黃）、light（淺色）
      "drawings": [{"id": "d1", "type": "trend", "points": [{"t": 秒, "p": 價}, ...],
-                   "color": "#4c8dff", "width": 1, "text": ""}, ...]}   # 手動繪圖，所有週期共用
+                   "color": "#4c8dff", "width": 1, "text": ""}, ...],   # 台指期的手動繪圖，所有週期共用
+     "symbol_drawings": {"S:2330": [...], ...}}  # 其他商品的手動繪圖（格式同 drawings），以商品代號區分
 讀取時一律經過驗證，壞掉或缺漏的欄位用預設值補上，不會讓程式開不起來。
 """
 
@@ -76,10 +77,12 @@ DRAWING_POINTS = {
     "channel": 3, "rect": 2, "fib": 2, "text": 1,
 }
 MAX_DRAWINGS = 200
+MAX_DRAWING_SYMBOLS = 100  # 最多記住幾個商品的繪圖，超過就丟掉最早的
+_SYMBOL_RE = re.compile(r"^[FCOSIW]:[A-Z0-9]{2,12}$")  # 商品代號（instruments.py）
 DEFAULT_DRAW_COLOR = "#4c8dff"
 
 
-def normalize_drawings(raw: Any) -> list[dict[str, Any]]:
+def normalize_drawings(raw: Any, digits: int = 2) -> list[dict[str, Any]]:
     out = []
     seen = set()
     for it in raw if isinstance(raw, list) else []:
@@ -89,7 +92,7 @@ def normalize_drawings(raw: Any) -> list[dict[str, Any]]:
         pts = []
         for pt in it.get("points") or []:
             try:
-                pts.append({"t": int(pt["t"]), "p": round(float(pt["p"]), 2)})
+                pts.append({"t": int(pt["t"]), "p": round(float(pt["p"]), digits)})
             except (TypeError, ValueError, KeyError):
                 break
         if len(pts) < need:
@@ -114,6 +117,15 @@ def normalize_drawings(raw: Any) -> list[dict[str, Any]]:
         if len(out) >= MAX_DRAWINGS:
             break
     return out
+
+
+def normalize_symbol_drawings(raw: Any) -> dict[str, list[dict[str, Any]]]:
+    out = {}
+    for sid, items in (raw if isinstance(raw, dict) else {}).items():
+        drawings = normalize_drawings(items, digits=4)  # 匯率期貨報價到小數四位
+        if drawings and _SYMBOL_RE.match(str(sid)):
+            out[str(sid)] = drawings
+    return dict(list(out.items())[-MAX_DRAWING_SYMBOLS:])
 
 
 def _tf_or_none(value):
@@ -236,6 +248,7 @@ def normalize(raw: Any) -> dict[str, Any]:
         "mcginley": normalize_mcginley(raw.get("mcginley")),
         "theme": raw.get("theme") if raw.get("theme") in THEMES else "dark",
         "drawings": normalize_drawings(raw.get("drawings")),
+        "symbol_drawings": normalize_symbol_drawings(raw.get("symbol_drawings")),
     }
 
 
@@ -270,6 +283,10 @@ class SettingsStore:
             for key in ("enabled", "tfs", "tfs_seen", "daily_night", "theme", "drawings"):
                 if key in patch:
                     merged[key] = patch[key]
+            if isinstance(patch.get("symbol_drawings"), dict):
+                for sid, items in patch["symbol_drawings"].items():  # 只換有傳的商品；改過的排到最後
+                    merged["symbol_drawings"].pop(sid, None)
+                    merged["symbol_drawings"][sid] = items
             if isinstance(patch.get("ma"), list):
                 # 只改有傳的那幾條，其他保留
                 current = {m["period"]: m for m in merged["ma"]}

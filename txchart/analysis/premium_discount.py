@@ -16,6 +16,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from ..models import Bar
+from .market import fmt, rnd
 from .shapes import Box, HLine, Shape
 from .swings import alternate, find_pivots
 
@@ -73,11 +74,11 @@ def shapes(bars: Sequence[Bar], swing: int = 5, show_pd: bool = True, show_ote: 
     if show_pd:
         out.append(Box(t0, None, dr.high, eq, "pd-premium", "溢價區"))
         out.append(Box(t0, None, eq, dr.low, "pd-discount", "折價區"))
-        out.append(HLine(t0, None, round(eq, 1), "pd-eq", f"EQ {eq:,.0f}", dashed=True))
+        out.append(HLine(t0, None, rnd(eq), "pd-eq", f"EQ {fmt(eq)}", dashed=True))
     if show_ote:
         a, b = dr.retrace(0.618), dr.retrace(0.786)
         out.append(Box(bars[dr.end].time, None, max(a, b), min(a, b), "pd-ote",
                        "OTE 多（回落買區）" if dr.up else "OTE 空（反彈賣區）"))
         sweet = dr.retrace(0.705)
-        out.append(HLine(bars[dr.end].time, None, round(sweet, 1), "pd-ote-line", f"0.705  {sweet:,.0f}", dashed=True))
+        out.append(HLine(bars[dr.end].time, None, rnd(sweet), "pd-ote-line", f"0.705  {fmt(sweet)}", dashed=True))
     return out

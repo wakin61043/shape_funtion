@@ -15,7 +15,7 @@ from collections.abc import Sequence
 from datetime import timedelta
 
 from ..models import Bar
-from ..sessions import session_of
+from .market import rnd, session_key, session_of
 from .shapes import Box, Polyline, Shape
 
 
@@ -23,8 +23,7 @@ def sessions(bars: Sequence[Bar]) -> list[list[Bar]]:
     groups: list[list[Bar]] = []
     last = object()
     for b in bars:
-        win = session_of(b.time)
-        start = win.start if win else None
+        start = session_key(b.time)
         if start != last:
             groups.append([])
             last = start
@@ -61,12 +60,12 @@ def shapes(
             continue
         series = vwap_series(group)
         times = [b.time for b in group]
-        out.append(Polyline([(t, round(m, 1)) for t, (m, _) in zip(times, series)], "vwap", "VWAP"))
+        out.append(Polyline([(t, rnd(m)) for t, (m, _) in zip(times, series)], "vwap", "VWAP"))
         for k, style in ((band1, "vwap-band1"), (band2, "vwap-band2")):
             if k <= 0:
                 continue
             for sign in (1, -1):
-                pts = [(t, round(m + sign * k * s, 1)) for t, (m, s) in zip(times, series)]
+                pts = [(t, rnd(m + sign * k * s)) for t, (m, s) in zip(times, series)]
                 out.append(Polyline(pts, style, f"{'+' if sign > 0 else '-'}{k:g}σ", dashed=True))
         if or_minutes > 0:
             win = session_of(group[0].time)

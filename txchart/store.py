@@ -17,7 +17,7 @@ from datetime import datetime, timedelta
 from .aggregate import resample
 from .models import Bar
 from .periods import aggregate, build_daily, combine_history, count_day, day_time, minutes_to_daily, period_key
-from .sessions import PERIODS, TIMEFRAMES, bucket_start, session_of, to_taipei
+from .sessions import PERIODS, TIMEFRAMES, TX_SCHEDULE, Schedule, bucket_start, session_of, to_taipei
 
 Listener = Callable[[int | str, Bar, bool], None]
 
@@ -27,7 +27,8 @@ def _time_of(bar: Bar) -> datetime:
 
 
 class CandleStore:
-    def __init__(self, timeframes: Iterable[int] = TIMEFRAMES):
+    def __init__(self, timeframes: Iterable[int] = TIMEFRAMES, schedule: Schedule = TX_SCHEDULE):
+        self.schedule = schedule
         tfs = sorted(set(timeframes) | {1})
         self.timeframes = tuple(tfs)
         self._bars: dict[int | str, list[Bar]] = {tf: [] for tf in (*self.timeframes, *PERIODS)}
@@ -127,7 +128,7 @@ class CandleStore:
             else:
                 base.append(b)
         tfs = tuple(tf for tf in self.timeframes if tf != 1 and tf % 5 == 0)
-        hist = {tf: base if tf == 5 else resample(base, tf) for tf in tfs}
+        hist = {tf: base if tf == 5 else resample(base, tf, self.schedule) for tf in tfs}
         with self._lock:
             self._hist_intraday = hist
             for tf in tfs:
@@ -181,7 +182,7 @@ class CandleStore:
 
     def apply_trade(self, ts: datetime, price: float, size: float) -> bool:
         """套用一筆即時成交。非交易時段或過舊（早於最後一根 1 分 K）回傳 False。"""
-        minute = bucket_start(ts, 1)
+        minute = bucket_start(ts, 1, self.schedule)
         if minute is None:
             return False
         with self._lock:
@@ -204,14 +205,14 @@ class CandleStore:
     # ---- 內部 -------------------------------------------------------------
     def _compose(self, tf: int, minutes: list[Bar]) -> list[Bar]:
         """歷史分 K（較早）＋ 1 分 K 合成（近期）。"""
-        derived = resample(minutes, tf)
+        derived = resample(minutes, tf, self.schedule)
         hist = self._hist_intraday.get(tf)
         if not hist:
             return derived
         if not minutes:
             return [b.copy() for b in hist]
         cutoff = minutes[0].time
-        win = session_of(cutoff)
+        win = session_of(cutoff, self.schedule)
         if win is not None:
             cutoff = win.start
             if minutes[0].time != win.start:
@@ -223,7 +224,7 @@ class CandleStore:
         return [b.copy() for b in head] + [b for b in derived if b.time >= cutoff]
 
     def _apply_trade_tf(self, tf: int, ts: datetime, price: float, size: float) -> None:
-        start = bucket_start(ts, tf)
+        start = bucket_start(ts, tf, self.schedule)
         series = self._bars[tf]
         if series and series[-1].time == start:
             series[-1].apply_trade(price, size)
@@ -234,13 +235,13 @@ class CandleStore:
 
     def _rebuild_periods(self) -> None:
         hist = combine_history(self._hist_regular, self._hist_night, self.with_night)
-        daily = build_daily(hist, minutes_to_daily(self._bars[1], self.with_night))
+        daily = build_daily(hist, minutes_to_daily(self._bars[1], self.with_night, self.schedule))
         self._bars["D"] = daily
         self._bars["W"] = aggregate(daily, "W")
         self._bars["M"] = aggregate(daily, "M")
 
     def _apply_trade_periods(self, ts: datetime, price: float, size: float) -> None:
-        td = count_day(ts, self.with_night)
+        td = count_day(ts, self.with_night, self.schedule)
         if td is None:
             return
         for tf in PERIODS:
@@ -255,7 +256,7 @@ class CandleStore:
 
     def _rebuild_day(self, minute_time: datetime) -> None:
         """1 分 K 被修正（回補）後，重算它所屬交易日的日 K 與所在週、月。"""
-        td = count_day(minute_time, self.with_night)
+        td = count_day(minute_time, self.with_night, self.schedule)
         if td is None:
             return
         series = self._bars["D"]
@@ -265,7 +266,7 @@ class CandleStore:
             return
         minutes = self._bars[1]
         lo = bisect.bisect_left(minutes, day_time(td) - timedelta(days=4), key=_time_of)  # 夜盤可能在好幾天前（連假）
-        day = minutes_to_daily(minutes[lo:], self.with_night).get(td)
+        day = minutes_to_daily(minutes[lo:], self.with_night, self.schedule).get(td)
         if day is None:
             return
         self._replace(series, day, "D")
@@ -285,19 +286,19 @@ class CandleStore:
         self._emit(tf, bar, is_new)
 
     def _rebuild_bucket(self, tf: int, minute_time: datetime) -> None:
-        start = bucket_start(minute_time, tf)
+        start = bucket_start(minute_time, tf, self.schedule)
         if start is None:
             return
         minutes = self._bars[1]
         lo = bisect.bisect_left(minutes, start, key=_time_of)
         members = []
         for b in minutes[lo:]:
-            if bucket_start(b.time, tf) != start:
+            if bucket_start(b.time, tf, self.schedule) != start:
                 break
             members.append(b)
         if not members:
             return
-        rebuilt = resample(members, tf)[0]
+        rebuilt = resample(members, tf, self.schedule)[0]
         series = self._bars[tf]
         j = bisect.bisect_left(series, start, key=_time_of)
         if j < len(series) and series[j].time == start:

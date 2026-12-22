@@ -1,4 +1,4 @@
-"""即時成交：富果 WebSocket trades 頻道（日盤＋夜盤同時訂閱），斷線自動重連。"""
+"""即時成交：富果 WebSocket trades／books 頻道（指數為 indices），斷線自動重連。"""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from .fugle_api import parse_epoch
-from .sessions import current_session, session_of
+from .sessions import TAIPEI, TX_SCHEDULE, Schedule, current_session, session_of
 
 log = logging.getLogger(__name__)
 
@@ -31,6 +31,8 @@ class Trade:
 def parse_trades_message(raw: str | bytes | dict) -> list[Trade]:
     """把 trades 頻道訊息轉成 Trade；非成交訊息或試撮訊息回傳空陣列。"""
     msg = json.loads(raw) if isinstance(raw, (str, bytes, bytearray)) else raw
+    if msg.get("event") == "data" and msg.get("channel") == "indices":
+        return _parse_index(msg.get("data") or {})
     if msg.get("event") != "data" or msg.get("channel") != "trades":
         return []
     data = msg.get("data") or {}
@@ -44,7 +46,8 @@ def parse_trades_message(raw: str | bytes | dict) -> list[Trade]:
     serial = data.get("serial")
     night = str(data.get("type", "")).endswith("_AH")
     out = []
-    for t in data.get("trades") or []:
+    # 期貨、選擇權一則訊息有多筆（trades 陣列）；股票一則一筆，價量直接放在外層
+    for t in data.get("trades") or ([data] if "price" in data else []):
         price, size = t.get("price"), t.get("size")
         if not price or not size:
             continue
@@ -52,6 +55,13 @@ def parse_trades_message(raw: str | bytes | dict) -> list[Trade]:
         out.append(Trade(ts, float(price), float(size), symbol, serial, night,
                          float(bid) if bid else None, float(ask) if ask else None))
     return out
+
+
+def _parse_index(data: dict) -> list[Trade]:
+    """指數沒有成交量，用量為 0 的「成交」更新 K 棒。"""
+    if not data.get("index") or data.get("time") is None:
+        return []
+    return [Trade(parse_epoch(data["time"]), float(data["index"]), 0.0, data.get("symbol", ""))]
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,13 +90,14 @@ class SerialDeduper:
     serial 每一盤重新起算，所以用盤別開盤時間區隔。
     """
 
-    def __init__(self):
+    def __init__(self, schedule: Schedule = TX_SCHEDULE):
+        self.schedule = schedule
         self._last: dict[tuple[str, datetime | None], int] = {}
 
     def accept(self, trade: Trade) -> bool:
         if trade.serial is None:
             return True
-        win = session_of(trade.time)
+        win = session_of(trade.time, self.schedule)
         key = (trade.symbol, win.start if win else None)
         last = self._last.get(key)
         if last is not None and trade.serial <= last:
@@ -100,6 +111,9 @@ class SerialDeduper:
 
 # 盤中超過這麼久沒收到任何訊息（成交或五檔），視為連線已經「假活著」，主動重連
 STALE_SECONDS = 30.0
+# 其他商品可能好幾分鐘沒有成交，沒訊息不代表斷線：改成定時 ping（富果會回 pong），連 pong 都沒有才重連
+QUIET_STALE_SECONDS = 90.0
+PING_SECONDS = 25.0
 
 
 class LiveFeed:
@@ -118,7 +132,15 @@ class LiveFeed:
         on_connected: Callable[[], None] | None = None,
         max_backoff: float = 30.0,
         on_book: Callable[[Book], None] | None = None,
+        market: str = "futopt",
+        subscriptions: list[dict] | None = None,
+        schedule: Schedule = TX_SCHEDULE,
+        quiet: bool = False,
     ):
+        """market：futopt（期貨、選擇權）或 stock；subscriptions 沒給就是日盤＋夜盤的 trades、books。
+
+        quiet：成交可能很冷清的商品，用 ping 確認連線，不因為沒成交就重連。
+        """
         self.api_key = api_key
         self.symbol = symbol
         self.on_trade = on_trade
@@ -129,9 +151,13 @@ class LiveFeed:
         self._disconnected = threading.Event()
         self._thread: threading.Thread | None = None
         self._client = None
-        self._dedup = SerialDeduper()
+        self.market = market
+        self.schedule = schedule
+        self.quiet = quiet
+        self._subscriptions = subscriptions
+        self._dedup = SerialDeduper(schedule)
         self.connected = False
-        self.stale_seconds = STALE_SECONDS
+        self.stale_seconds = QUIET_STALE_SECONDS if quiet else STALE_SECONDS
         self._last_message = time.monotonic()
 
     def start(self) -> None:
@@ -157,6 +183,9 @@ class LiveFeed:
                 if book and self.on_book:
                     self.on_book(book)
                 return
+            if msg.get("event") == "error":
+                log.warning("富果 WebSocket 回報錯誤（%s）：%s", self.symbol, msg.get("data"))
+                return
             trades = parse_trades_message(msg)
         except Exception:  # noqa: BLE001
             log.exception("無法解析訊息：%r", raw)
@@ -173,7 +202,7 @@ class LiveFeed:
     def _connect_once(self) -> None:
         from fugle_marketdata import WebSocketClient
 
-        client = WebSocketClient(api_key=self.api_key).futopt
+        client = getattr(WebSocketClient(api_key=self.api_key), self.market)
         client.on("message", self._handle_message)
         # 只理會目前這條連線的斷線事件；主動丟掉的舊連線晚到的斷線通知不能把新連線一起判死
         client.on("disconnect", lambda *a: self._handle_disconnect(*a) if self._client in (None, client) else None)
@@ -182,30 +211,59 @@ class LiveFeed:
         self._last_message = time.monotonic()
         client.connect()
         self._client = client
-        for after_hours in (False, True):
-            client.subscribe({"channel": "trades", "symbol": self.symbol, "afterHours": after_hours})
-            if self.on_book:
-                client.subscribe({"channel": "books", "symbol": self.symbol, "afterHours": after_hours})
-        log.info("已訂閱 %s 即時成交與最佳五檔（日盤＋夜盤）", self.symbol)
+        if self._stop.is_set():  # 連線途中商品就切走了：_run 會把這條連線關掉
+            return
+        for sub in self._subs():
+            client.subscribe(sub)
+        log.info("已訂閱 %s 即時行情", self.symbol)
         self.connected = True
         if self.on_connected:
             self.on_connected()
 
+    def _subs(self) -> list[dict]:
+        if self._subscriptions is not None:
+            return self._subscriptions
+        channels = ("trades", "books") if self.on_book else ("trades",)
+        nights = (False, True) if self.schedule.has_night else (False,)
+        return [{"channel": c, "symbol": self.symbol, "afterHours": ah} for ah in nights for c in channels]
+
+    def _session_start(self) -> datetime | None:
+        win = session_of(datetime.now(TAIPEI), self.schedule)
+        return win.start if win else None
+
     def is_stale(self, now: float | None = None) -> bool:
         """盤中且太久沒收到訊息。休市時本來就不會有訊息，不算。"""
-        if current_session() is None:
+        if current_session(None, self.schedule) is None:
             return False
         now = time.monotonic() if now is None else now
         return now - self._last_message > self.stale_seconds
 
     def _wait_until_dead(self, poll: float = 5.0) -> None:
-        """等到斷線；盤中太久沒訊息時主動斷線，讓外層重連。"""
+        """等到斷線；盤中太久沒訊息時主動斷線，讓外層重連。
+
+        quiet 的商品換盤（例如隔天開盤、日盤轉夜盤）時也重連一次，確保訂閱在新的一盤有效。
+        """
+        opened = self._session_start() if self.quiet else None
+        last_ping = time.monotonic()
         while not self._disconnected.wait(poll):
             if self._stop.is_set():
                 return
-            if self.is_stale():
-                log.warning("盤中已 %.0f 秒沒收到 %s 的任何訊息，重新連線並重新訂閱",
-                            time.monotonic() - self._last_message, self.symbol)
+            new_session = False
+            if self.quiet:
+                start = self._session_start()
+                new_session, opened = start is not None and start != opened, start or opened
+                if time.monotonic() - last_ping >= PING_SECONDS and self._client is not None:
+                    last_ping = time.monotonic()
+                    try:
+                        self._client.ping("")
+                    except Exception:  # noqa: BLE001（連線已經壞了，等逾時重連）
+                        log.debug("ping 失敗", exc_info=True)
+            if new_session or self.is_stale():
+                if new_session:
+                    log.info("%s 開盤，重新連線並重新訂閱", self.symbol)
+                else:
+                    log.warning("盤中已 %.0f 秒沒收到 %s 的任何訊息，重新連線並重新訂閱",
+                                time.monotonic() - self._last_message, self.symbol)
                 self.connected = False
                 client = self._client
                 self._client = None
@@ -228,5 +286,16 @@ class LiveFeed:
             if self._stop.is_set():
                 break
             log.info("%.0f 秒後重新連線", backoff)
-            time.sleep(backoff)
+            self._stop.wait(backoff)
             backoff = min(backoff * 2, self.max_backoff)
+        # 切換商品時可能正好在連線途中，stop() 還拿不到這條連線；富果限制同時連線數，一定要關掉
+        self._close_client()
+
+    def _close_client(self) -> None:
+        self.connected = False
+        client, self._client = self._client, None
+        try:
+            if client is not None:
+                client.disconnect()
+        except Exception:  # noqa: BLE001
+            pass

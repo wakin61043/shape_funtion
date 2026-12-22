@@ -76,10 +76,16 @@
   let book = null;
   let trades = []; // 新的在前
 
-  const fmt = (v) => (v == null ? '' : Number(v).toLocaleString('en-US', { maximumFractionDigits: 1 }));
+  const fmt = (v) => (v == null ? '' : Number(v).toLocaleString('en-US', { maximumFractionDigits: 3 }));
 
   function renderBook() {
     if (side.hidden) return;
+    if (!tx.info.depth) {
+      bookRows.innerHTML = '<div class="empty-note">指數沒有最佳五檔</div>';
+      bookSum.innerHTML = '';
+      bookTime.textContent = '';
+      return;
+    }
     if (!book || (!book.bids.length && !book.asks.length)) {
       bookRows.innerHTML = '<div class="empty-note">等待五檔資料…</div>';
       bookSum.innerHTML = '';
@@ -111,7 +117,7 @@
   function renderTape(fresh = 0) {
     if (side.hidden) return;
     if (!trades.length) {
-      tapeRows.innerHTML = '<div class="empty-note">等待成交資料…</div>';
+      tapeRows.innerHTML = `<div class="empty-note">${tx.info.depth ? '等待成交資料…' : '指數沒有成交明細'}</div>`;
       tapeCount.textContent = '';
       return;
     }
@@ -122,8 +128,9 @@
 
   async function load() {
     try {
-      const res = await fetch('/api/depth');
-      if (!res.ok) return;
+      const want = tx.symbolId;
+      const res = await fetch(tx.api('/api/depth'));
+      if (!res.ok || want !== tx.symbolId) return;
       const d = await res.json();
       book = d.book;
       trades = (d.trades || []).slice(0, MAX_ROWS);
@@ -148,6 +155,7 @@
     es.addEventListener('open', load); // 重新連線後補齊
   };
   if (tx.stream) tx.onStream(tx.stream);
+  tx.onSymbol.push(() => { book = null; trades = []; render(); });
 
   setShown(layout.side ?? defaultShown(), false);
   load();

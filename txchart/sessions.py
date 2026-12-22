@@ -1,4 +1,4 @@
-"""台指期交易時段與 K 棒時間切段。
+"""交易時段與 K 棒時間切段。預設是台指期；其他商品（股票、外匯期貨…）用各自的 Schedule。
 
 日盤 08:45–13:45，夜盤 15:00–翌日 05:00（台北時間）。
 多分鐘 K 一律以「所屬盤別的開盤時間」為錨點切段，例如 60 分 K 日盤為
@@ -59,31 +59,71 @@ def to_taipei(dt: datetime) -> datetime:
     return dt.astimezone(TAIPEI)
 
 
-def session_of(dt: datetime) -> SessionWindow | None:
-    """回傳 dt 所屬的盤別時段；不在交易時段（含收盤瞬間以外的休息時間）回傳 None。
+@dataclass(frozen=True, slots=True)
+class Schedule:
+    """一個商品的交易時段。沒有夜盤的商品 night_open／night_close 為 None。
 
-    收盤瞬間（13:45:00、05:00:00）視為仍屬該盤，以便收盤集合競價併入最後一根。
+    grace：收盤後幾分鐘內的資料仍併入最後一根（股票收盤集合競價可能延後到 13:33，指數收盤值也較晚）。
     """
-    dt = to_taipei(dt)
-    d = dt.date()
-    t = dt.timetz().replace(tzinfo=None)
 
-    if DAY_OPEN <= t <= DAY_CLOSE:
-        start = datetime.combine(d, DAY_OPEN, TAIPEI)
-        return SessionWindow(Session.DAY, start, datetime.combine(d, DAY_CLOSE, TAIPEI))
-    if t >= NIGHT_OPEN:
-        start = datetime.combine(d, NIGHT_OPEN, TAIPEI)
-        return SessionWindow(Session.NIGHT, start, datetime.combine(d + timedelta(days=1), NIGHT_CLOSE, TAIPEI))
-    if t <= NIGHT_CLOSE:
-        prev = d - timedelta(days=1)
-        start = datetime.combine(prev, NIGHT_OPEN, TAIPEI)
-        return SessionWindow(Session.NIGHT, start, datetime.combine(d, NIGHT_CLOSE, TAIPEI))
-    return None
+    day_open: time = DAY_OPEN
+    day_close: time = DAY_CLOSE
+    night_open: time | None = NIGHT_OPEN
+    night_close: time | None = NIGHT_CLOSE
+    grace: int = 0
+
+    @property
+    def has_night(self) -> bool:
+        return self.night_open is not None and self.night_close is not None
+
+    @property
+    def sessions(self) -> tuple[Session, ...]:
+        return (Session.DAY, Session.NIGHT) if self.has_night else (Session.DAY,)
+
+    def session_of(self, dt: datetime) -> SessionWindow | None:
+        """回傳 dt 所屬的盤別時段；不在交易時段（含收盤瞬間以外的休息時間）回傳 None。
+
+        收盤瞬間（台指期 13:45:00、05:00:00）視為仍屬該盤，以便收盤集合競價併入最後一根。
+        """
+        dt = to_taipei(dt)
+        d = dt.date()
+        t = dt.timetz().replace(tzinfo=None)
+
+        start = datetime.combine(d, self.day_open, TAIPEI)
+        end = datetime.combine(d, self.day_close, TAIPEI)
+        if start <= dt <= end + timedelta(minutes=self.grace):
+            return SessionWindow(Session.DAY, start, end)
+        if not self.has_night:
+            return None
+        if t >= self.night_open:
+            start = datetime.combine(d, self.night_open, TAIPEI)
+            return SessionWindow(Session.NIGHT, start, datetime.combine(d + timedelta(days=1), self.night_close, TAIPEI))
+        if t <= self.night_close:
+            start = datetime.combine(d - timedelta(days=1), self.night_open, TAIPEI)
+            return SessionWindow(Session.NIGHT, start, datetime.combine(d, self.night_close, TAIPEI))
+        return None
+
+    def to_json(self) -> dict[str, list[int] | None]:
+        """給前端：各盤開收盤時間（當天 00:00 起的秒數）。"""
+        sec = lambda t: t.hour * 3600 + t.minute * 60  # noqa: E731
+        return {
+            "day": [sec(self.day_open), sec(self.day_close)],
+            "night": [sec(self.night_open), sec(self.night_close)] if self.has_night else None,
+        }
 
 
-def bucket_start(dt: datetime, timeframe: int) -> datetime | None:
+TX_SCHEDULE = Schedule()  # 台指期
+STOCK_SCHEDULE = Schedule(time(9, 0), time(13, 30), None, None, grace=5)  # 上市櫃股票、ETF、權證、指數
+EMERGING_SCHEDULE = Schedule(time(9, 0), time(15, 0), None, None, grace=1)  # 興櫃
+
+
+def session_of(dt: datetime, sched: Schedule = TX_SCHEDULE) -> SessionWindow | None:
+    return sched.session_of(dt)
+
+
+def bucket_start(dt: datetime, timeframe: int, sched: Schedule = TX_SCHEDULE) -> datetime | None:
     """dt 所屬的 timeframe 分 K 起始時間；非交易時段回傳 None。"""
-    win = session_of(dt)
+    win = sched.session_of(dt)
     if win is None:
         return None
     dt = to_taipei(dt)
@@ -93,12 +133,12 @@ def bucket_start(dt: datetime, timeframe: int) -> datetime | None:
     return win.start + timedelta(minutes=index * timeframe)
 
 
-def trading_day(dt: datetime) -> date | None:
+def trading_day(dt: datetime, sched: Schedule = TX_SCHEDULE) -> date | None:
     """富果歷史 API 的「交易日」：夜盤歸屬下一個營業日（週五夜盤歸週一）。
 
     只處理週末，國定假日不在此判斷（查無資料時 API 回 404，呼叫端視為空）。
     """
-    win = session_of(dt)
+    win = sched.session_of(dt)
     if win is None:
         return None
     if win.session is Session.DAY:
@@ -109,7 +149,7 @@ def trading_day(dt: datetime) -> date | None:
     return d
 
 
-def current_session(now: datetime | None = None) -> Session | None:
+def current_session(now: datetime | None = None, sched: Schedule = TX_SCHEDULE) -> Session | None:
     now = to_taipei(now or datetime.now(TAIPEI))
-    win = session_of(now)
+    win = sched.session_of(now)
     return win.session if win else None

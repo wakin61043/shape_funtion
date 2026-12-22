@@ -1,14 +1,18 @@
 """本機圖表伺服器（只用標準函式庫）。
 
 - GET /                    看盤頁面
-- GET /api/bars?tf=5[&limit=3000][&before=秒]  指定週期的 K 棒（tf：1、5、10、15、30、60、240 分，或 D、W、M＝日、週、月）；
+下列有 * 的都可以加 s=商品代號（例 s=S:2330，見 instruments.py），沒給就是台指期。
+
+- GET /api/search?q=台積電[&kind=stock]  搜尋商品（stock、etf、index、future、option、warrant）
+- POST /api/open {"s": 商品代號, "c": 視窗代號}  切換商品：開始載入，並立刻釋放這個視窗原本看的商品
+- GET /api/bars*?tf=5[&limit=3000][&before=秒]  指定週期的 K 棒（tf：1、5、10、15、30、60、240 分，或 D、W、M＝日、週、月）；
                            有 limit 時只回最後 limit 根（before：只取早於這個時間的，往左拖時分批載入），more 表示更早還有
-- GET /api/bar_pos?tf=5&ref=秒&t=秒,秒  繪圖用：各時間落在哪根 K（相對 ref 那根的根數差、該根與下一根時間），
+- GET /api/bar_pos*?tf=5&ref=秒&t=秒,秒  繪圖用：各時間落在哪根 K（相對 ref 那根的根數差、該根與下一根時間），
                            給畫在已載入範圍以左的圖形定位
-- GET /api/overlays?tf=5[&until=秒]  分析圖層；until 為畫面右緣 K 棒時間（拖回過去時）
-- GET /api/status          合約、連線狀態
-- GET /api/depth           最佳五檔與最近成交明細
-- GET /api/stream          Server-Sent Events：bars（只含變動的 K 棒）、reset、status、book、trades、tape
+- GET /api/overlays*?tf=5[&until=秒]  分析圖層；until 為畫面右緣 K 棒時間（拖回過去時）
+- GET /api/status*         合約、連線狀態
+- GET /api/depth*          最佳五檔與最近成交明細
+- GET /api/stream*         Server-Sent Events：bars（只含變動的 K 棒）、reset、status、book、trades、tape
 - GET/POST /login          網頁版密碼登入（有設定 TXCHART_PASSWORD 時）
 - GET /healthz             健康檢查（雲端主機用，不需登入）
 - GET /api/order/quote?price=30&lots=5&side=long|short   下單匣：總金額、2% 停利價、1% 停損價（含手續費與證交稅）
@@ -32,6 +36,7 @@ from typing import Any, Protocol
 from urllib.parse import parse_qs, urlparse
 
 from ..analysis import MODULES, run as run_analysis
+from ..analysis.market import Market
 from ..analysis.shapes import Box, HLine, Marker, Polyline, Text
 from ..orderbox import quote as order_quote
 from ..models import Bar
@@ -39,6 +44,7 @@ from ..sessions import ALL_TIMEFRAMES, TAIPEI, parse_tf
 from ..settings import SettingsStore
 from ..store import CandleStore
 from .auth import PUBLIC_PATHS, Auth, is_direct_local, login_page
+from .hub import Hub, HubFull, Room
 
 log = logging.getLogger(__name__)
 
@@ -48,6 +54,8 @@ FLUSH_INTERVAL = 0.2
 ANALYSIS_BARS = 1500  # 分析只看最近這麼多根，避免 1 分 K 太多拖慢
 MAX_PAGE = 20000  # /api/bars 單次最多回傳幾根
 MAX_BAR_POS = 2000  # /api/bar_pos 單次最多查幾個時間
+# 跟商品有關的 API（s=商品代號）
+ROOM_PATHS = {"/api/bars", "/api/bar_pos", "/api/overlays", "/api/status", "/api/depth", "/api/stream"}
 
 
 class DataSource(Protocol):
@@ -108,8 +116,9 @@ def completed_bars(series: list[Bar], until: int | None = None) -> list[Bar]:
     return done
 
 
-def compute_overlays(bars: list[Bar], enabled: list[str], params: dict | None = None) -> dict[str, list[dict]]:
-    result = run_analysis(bars[-ANALYSIS_BARS:], enabled, params)
+def compute_overlays(bars: list[Bar], enabled: list[str], params: dict | None = None,
+                     market: Market | None = None) -> dict[str, list[dict]]:
+    result = run_analysis(bars[-ANALYSIS_BARS:], enabled, params, market)
     return {k: [shape_to_json(s) for s in v] for k, v in result.items()}
 
 
@@ -118,8 +127,10 @@ class OverlayCache:
 
     MAX_ENTRIES = 64
 
-    def __init__(self, store: CandleStore, settings: SettingsStore):
+    def __init__(self, store: CandleStore, settings: SettingsStore, decimals=lambda: 0):
+        """decimals：回傳商品報價的小數位（載入後才知道，所以是函式）。"""
         self.store = store
+        self._decimals = decimals
         self.settings = settings
         self._lock = threading.Lock()
         self._cache: OrderedDict[tuple, tuple[tuple, dict]] = OrderedDict()
@@ -134,7 +145,8 @@ class OverlayCache:
         # 拖到最新一根（或更右邊）就等同即時模式，共用同一份快取
         anchored = bool(done) and len(newest) == 2 and done[-1].time < newest[0].time
         slot = (tf, _ts(done[-1].time) if anchored else None)
-        key = (done[0].time if done else None, done[-1].time if done else None,
+        market = Market(self.store.schedule, self._decimals())
+        key = (market, done[0].time if done else None, done[-1].time if done else None,
                done[-1].close if done else None, self.settings.version)
         with self._lock:
             hit = self._cache.get(slot)
@@ -142,7 +154,7 @@ class OverlayCache:
                 self._cache.move_to_end(slot)
                 return hit[1]
         cfg = self.settings.get()
-        data = compute_overlays(done, cfg["enabled"], cfg["params"])
+        data = compute_overlays(done, cfg["enabled"], cfg["params"], market)
         with self._lock:
             self._cache[slot] = (key, data)
             self._cache.move_to_end(slot)
@@ -163,8 +175,6 @@ class Broadcaster:
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._last_status: dict | None = None
-        self.last_client_seen = time.monotonic()
-        self.had_client = False
         self._book: dict | None = None
         self._new_trades: list[dict] = []
         self._tape_reset = False
@@ -207,14 +217,16 @@ class Broadcaster:
         q: queue.Queue = queue.Queue(maxsize=1000)
         with self._lock:
             self._clients.append(q)
-            self.had_client = True
         return q
 
     def remove_client(self, q: queue.Queue) -> None:
         with self._lock:
             if q in self._clients:
                 self._clients.remove(q)
-            self.last_client_seen = time.monotonic()
+                try:
+                    q.put_nowait(None)  # 還在推送的連線收到就結束
+                except queue.Full:
+                    pass
 
     @property
     def client_count(self) -> int:
@@ -268,16 +280,10 @@ class Broadcaster:
         self._stop.set()
 
 
-MAX_BODY = 64 * 1024
+MAX_BODY = 1024 * 1024  # 手機記住的整份設定（含各商品的繪圖）補回時會比較大
 
 
-def make_handler(
-    source: DataSource,
-    broadcaster: Broadcaster,
-    settings: SettingsStore,
-    overlays: OverlayCache,
-    auth: Auth | None = None,
-):
+def make_handler(hub: Hub, settings: SettingsStore, auth: Auth | None = None, catalog=None):
     auth = auth or Auth(None)
 
     class Handler(SimpleHTTPRequestHandler):
@@ -353,8 +359,21 @@ def make_handler(
                 return self._html(login_page()) if auth.enabled else self._redirect("/")
             if self._gate(url.path):
                 return
-            if url.path == "/api/bars":
+            if url.path == "/api/search":
                 q = parse_qs(url.query)
+                if catalog is None:
+                    return self._json({"items": [], "total": 0, "ready": True, "loading": False, "failed": []})
+                return self._json(catalog.search(q.get("q", [""])[0][:60], q.get("kind", [""])[0]))
+            if url.path in ROOM_PATHS:
+                q = parse_qs(url.query)
+                try:
+                    room = hub.get(q.get("s", [""])[0])
+                except HubFull as exc:
+                    return self._json({"error": str(exc)}, HTTPStatus.CONFLICT)
+                except ValueError as exc:
+                    return self._json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                source = room.source
+            if url.path == "/api/bars":
                 try:
                     tf = parse_tf(q.get("tf", ["5"])[0])
                     limit = int(q["limit"][0]) if q.get("limit", [""])[0] else None
@@ -367,7 +386,6 @@ def make_handler(
                     return self._json({"error": "tf 必須是 1、5、10、15、30、60、240、D、W 或 M"}, HTTPStatus.BAD_REQUEST)
                 return self._json({"tf": tf, "bars": [bar_to_json(b) for b in bars], "more": more})
             if url.path == "/api/bar_pos":
-                q = parse_qs(url.query)
                 try:
                     tf = parse_tf(q.get("tf", ["5"])[0])
                     ref = from_ts(int(q["ref"][0]))
@@ -379,10 +397,9 @@ def make_handler(
                 return self._json({"tf": tf, "ref": int(q["ref"][0]), "t": ts, "pos": pos})
             if url.path == "/api/overlays":
                 try:
-                    q = parse_qs(url.query)
                     tf = parse_tf(q.get("tf", ["5"])[0])
                     until = int(q["until"][0]) if q.get("until", [""])[0] else None
-                    data = overlays.get(tf, until)
+                    data = room.overlays.get(tf, until)
                 except (ValueError, KeyError):
                     return self._json({"error": "參數錯誤"}, HTTPStatus.BAD_REQUEST)
                 return self._json({"tf": tf, "until": until, "overlays": data})
@@ -397,7 +414,7 @@ def make_handler(
                 tape = getattr(source, "tape", None)
                 return self._json(tape.snapshot() if tape is not None else {"book": None, "trades": []})
             if url.path == "/api/stream":
-                return self._stream()
+                return self._stream(room, q.get("c", [""])[0][:40])
             if url.path == "/api/order/quote":
                 q = parse_qs(url.query)
                 try:
@@ -424,21 +441,31 @@ def make_handler(
                 return self._json({"error": "JSON 格式錯誤"}, HTTPStatus.BAD_REQUEST)
             if url.path == "/api/settings":
                 result = settings.update(body if isinstance(body, dict) else {})
-                source.store.set_daily_night(result["daily_night"])  # 有變才會重算日週月 K
+                for room in hub.rooms():
+                    room.source.store.set_daily_night(result["daily_night"])  # 有變才會重算日週月 K
                 return self._json(result)
+            if url.path == "/api/open":
+                body = body if isinstance(body, dict) else {}
+                hub.leave(str(body.get("c", ""))[:40])
+                try:
+                    return self._json(hub.get(str(body.get("s", ""))).source.status())
+                except HubFull as exc:
+                    return self._json({"error": str(exc)}, HTTPStatus.CONFLICT)
+                except ValueError as exc:
+                    return self._json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
             if url.path == "/api/settings/reset":
                 return self._json(settings.reset_module(str(body.get("module", ""))))
             return self._json({"error": "找不到"}, HTTPStatus.NOT_FOUND)
 
-        def _stream(self) -> None:
+        def _stream(self, room: Room, viewer: str) -> None:
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
             self.send_header("Connection", "keep-alive")
             self.send_header("X-Accel-Buffering", "no")  # 雲端反向代理不要緩衝
             self.end_headers()
-            q = broadcaster.add_client()
+            q = hub.join(room, viewer)
             try:
-                first = f"event: status\ndata: {json.dumps(source.status(), ensure_ascii=False)}\n\n"
+                first = f"event: status\ndata: {json.dumps(room.source.status(), ensure_ascii=False)}\n\n"
                 self.wfile.write(first.encode())
                 self.wfile.flush()
                 while True:
@@ -446,12 +473,15 @@ def make_handler(
                         msg = q.get(timeout=15)
                     except queue.Empty:
                         msg = b": keep-alive\n\n"
+                    if msg is None:  # 這個視窗改看別的商品
+                        self.close_connection = True
+                        return
                     self.wfile.write(msg)
                     self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 pass
             finally:
-                broadcaster.remove_client(q)
+                hub.drop(room, q)
 
     return Handler
 
@@ -465,14 +495,17 @@ class ChartServer:
         settings: SettingsStore | None = None,
         password: str | None = None,
         fallback_port: bool = True,
+        opener=None,
+        catalog=None,
     ):
+        """opener(Instrument)：開啟其他商品的資料來源；catalog：商品清單（搜尋用）。都沒給就只能看台指期。"""
         self.source = source
         self.settings = settings or SettingsStore()
-        self.broadcaster = Broadcaster(source)
-        self.overlays = OverlayCache(source.store, self.settings)
+        self.catalog = catalog
+        self.hub = Hub(source, self.settings, self._make_room, opener)
         source.store.set_daily_night(self.settings.get()["daily_night"])
         self.auth = Auth(password)
-        handler = make_handler(source, self.broadcaster, self.settings, self.overlays, self.auth)
+        handler = make_handler(self.hub, self.settings, self.auth, catalog)
         try:
             self.httpd = ThreadingHTTPServer((host, port), handler)
         except OSError:
@@ -482,15 +515,21 @@ class ChartServer:
             self.httpd = ThreadingHTTPServer((host, 0), handler)
         self.httpd.daemon_threads = True
 
+    def _make_room(self, sid: str, source) -> Room:
+        overlays = OverlayCache(source.store, self.settings, lambda: source.status().get("decimals", 0))
+        return Room(sid, source, Broadcaster(source), overlays)
+
     @property
     def url(self) -> str:
         host, port = self.httpd.server_address[:2]
         return f"http://{host}:{port}/"
 
     def start(self) -> None:
-        threading.Thread(target=self.broadcaster.run, name="sse-flush", daemon=True).start()
+        self.hub.start()
+        if self.catalog is not None:
+            self.catalog.ensure()
         threading.Thread(target=self.httpd.serve_forever, name="http", daemon=True).start()
 
     def stop(self) -> None:
-        self.broadcaster.stop()
+        self.hub.stop()
         self.httpd.shutdown()

@@ -38,12 +38,12 @@ def test_live_feed_reconnects_when_silent_during_session(monkeypatch):
     closed = []
     feed._client = type("C", (), {"disconnect": lambda self: closed.append(True)})()
 
-    monkeypatch.setattr(live, "current_session", lambda: Session.NIGHT)
+    monkeypatch.setattr(live, "current_session", lambda *a: Session.NIGHT)
     feed._last_message = _time.monotonic()
     feed._wait_until_dead(poll=0.02)
     assert closed == [True] and feed.connected is False and feed._client is None
 
     # 休市時沒有訊息是正常的，不重連
-    monkeypatch.setattr(live, "current_session", lambda: None)
+    monkeypatch.setattr(live, "current_session", lambda *a: None)
     feed._last_message = 0
     assert not feed.is_stale()
