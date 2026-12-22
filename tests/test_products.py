@@ -16,7 +16,7 @@ from txchart.app.server import ChartServer
 from txchart.catalog import Catalog
 from txchart.demo import DemoCatalog, DemoService
 from txchart.fugle_api import Cancelled, RateLimiter, candles_to_bars, explain_error
-from txchart.instruments import parse
+from txchart.instruments import parse, with_details
 from txchart.live import LiveFeed, parse_trades_message
 from txchart.models import Bar
 from txchart.product_history import ProductHistory
@@ -44,6 +44,19 @@ def test_parse_ids():
     p = parse("O:TX132000M7", TODAY)  # 週三到期的一月賣權
     assert (p.product, p.contract_month, p.call_put) == ("TXO", "202701W1", "PUT")
     assert parse("O:TXV32000A7", TODAY).contract_month == "202701F2"
+
+
+def test_weekly_stock_options():
+    """股票週選擇權：最後一碼是週別、沒有年份；履約價與週別以合約清單的名稱、到期日為準。"""
+    o = parse("O:CDO25500XN", TODAY)
+    assert (o.product, o.contract_month, o.call_put, o.strikes[0]) == ("CDO", "202612W5", "PUT", 2550)
+    assert parse("O:CDO22000LM", TODAY).contract_month == "202612W4"
+    assert parse("O:CDO22000AJ", TODAY).contract_month == "202701W1"  # 跨年
+    d = with_details(o, {"name": "台積電選擇權W5126;2550賣權", "startDate": "2026-12-16", "endDate": "2026-12-30"})
+    assert (d.contract_month, d.strikes, d.start) == ("202612W5", (2550,), date(2026, 12, 16))
+    assert with_details(o, {"endDate": "2026-12-31"}).contract_month == "202612W5"  # 順延到週四：沿用代碼
+    m = parse("O:CDO17000A7", TODAY)
+    assert with_details(m, {"endDate": "2027-01-20"}).contract_month == "202701"  # 月契約不加週別
 
 
 @pytest.mark.parametrize("bad", ["2330", "S:../x", "S:23 30", "X:2330", "F:TXFC7", "C:2330", "O:TXO", "C:TXFA7/B7"])
@@ -183,7 +196,7 @@ def test_stock_history_units_closing_auction_and_cache(tmp_path):
 
 def test_index_volume_is_turnover(tmp_path):
     gw = FakeGw()
-    h = ProductHistory(gw, parse("I:IR0001"), STOCK_SCHEDULE)
+    h = ProductHistory(gw, parse("I:IX0001"), STOCK_SCHEDULE)
     h.daily(path=tmp_path / "d.json", today=TODAY)
     assert {c[3] for c in gw.calls} == {"turnover"}
     assert h.scale([Bar(tp("2026-12-21 09:00"), 1, 1, 1, 1, 4.5e11)])[0].volume == 4500  # 元 → 億
@@ -212,9 +225,26 @@ def test_option_strike_decimals_are_probed():
     gw = FakeGw()
     h = ProductHistory(gw, parse("O:CDO01000A7", TODAY), Schedule(night_open=None, night_close=None))
     assert h.fetch(TODAY, TODAY, "D")
-    assert [c[4] for c in gw.calls] == [1000, 100.0] and gw.calls[-1][5] == "CALL"
+    assert [c[4] for c in gw.calls] == [100.0] and gw.calls[-1][5] == "CALL"
     h.fetch(TODAY, TODAY, "D")
-    assert gw.calls[-1][4] == 100.0 and len(gw.calls) == 3  # 記住試出來的履約價
+    assert gw.calls[-1][4] == 100.0 and len(gw.calls) == 2  # 記住試出來的履約價
+
+
+def test_daily_cache_drops_older_contract_with_same_code(tmp_path):
+    path = tmp_path / "d.json"
+    path.write_text(json.dumps({Session.DAY.value: {"bars": {"2025-12-24": [1, 1, 1, 1, 1]}, "checked": "2025-12-31"}}))
+    inst = with_details(parse("O:CDO01000XN", TODAY), {"startDate": "2026-12-16"})
+    regular, _ = ProductHistory(FakeGw(), inst, Schedule(night_open=None, night_close=None)).daily(path=path, today=TODAY)
+    assert list(regular) == [TODAY]
+
+
+def test_warrant_has_no_history(no_ws):
+    gw = FakeGw()
+    svc = ProductService("k", parse("W:030001"), history_days=5, gateway=gw)
+    svc._load_contract()
+    svc._load_history()
+    assert gw.calls == [] and "權證" in svc.status()["note"]
+    assert ProductService("k", parse("S:2330"), gateway=gw).status()["note"] is None
 
 
 @pytest.fixture
@@ -263,7 +293,7 @@ def test_product_service_unknown_symbol_stops_with_message(no_ws):
 
 
 def test_index_live_and_null_candles():
-    msg = {"event": "data", "channel": "indices", "data": {"symbol": "IR0001", "index": 35276.44, "time": 1686114510000000}}
+    msg = {"event": "data", "channel": "indices", "data": {"symbol": "IX0001", "index": 35276.44, "time": 1686114510000000}}
     (t,) = parse_trades_message(msg)
     assert t.price == 35276.44 and t.size == 0
     stock = {"event": "data", "channel": "trades", "data": {
@@ -332,10 +362,11 @@ class ListGw:
             raise Err(403)
         if type_ == "EQUITY":
             return {"TSE": [{"symbol": "2330", "name": "台積電"}, {"symbol": "0050", "name": "元大台灣50"}],
-                    "ESB": [{"symbol": "7777", "name": "興櫃公司"}]}.get(kw["market"], [])
+                    "OTC": [{"symbol": "6488", "name": "環球晶"}] if kw.get("exchange") == "TPEx" else [],
+                    "ESB": [{"symbol": "7777", "name": "興櫃公司"}] if kw.get("exchange") == "TPEx" else []}.get(kw["market"], [])
         if kw["exchange"] != "TWSE":
             return []
-        return [{"symbol": "IR0001", "name": "發行量加權股價指數"}] if type_ == "INDEX" else [{"symbol": "030001", "name": "台積電凱基61購01"}]
+        return [{"symbol": "IX0001", "name": "發行量加權股價指數"}] if type_ == "INDEX" else [{"symbol": "030001", "name": "台積電凱基61購01"}]
 
     def products(self, type_):
         if type_ in self.fail:
@@ -358,10 +389,16 @@ def test_catalog_search(tmp_path):
     assert ids("台積電")[0] == "S:2330" and ids("台積電 期貨")[0] == "F:CDF"
     assert ids("台指", "option") == ids("臺指", "option") == ["O:TXO32000A7", "O:TXO32000M7"]
     assert ids("臺指 32000 賣權") == ["O:TXO32000M7"]
-    assert ids("大盤") == ["I:IR0001"] and ids("fitxn")[0] == "F:TXF" and ids("００５０") == ["S:0050"]
+    assert ids("大盤") == ["I:IX0001"] and ids("fitxn")[0] == "F:TXF" and ids("００５０") == ["S:0050"]
     assert ids("", "future")[:2] == ["F:CDF", "F:TXF"] and ids("沒有這個") == []
-    assert ids("")[0] == "F:TXF"
+    assert ids("")[0] == "F:TXF" and "I:IX0001" in ids("")
+    assert ids("6488") == ["S:6488"] and ids("興櫃") == ["S:7777"]  # 上櫃、興櫃要連 exchange 一起查
     assert not any("/" in i for i in ids("TXF"))
+    # 舊版程式存的快取：先沿用，但當天就會重新下載
+    raw = json.loads((tmp_path / "c.json").read_text(encoding="utf-8"))
+    del raw["version"]
+    (tmp_path / "old.json").write_text(json.dumps(raw), encoding="utf-8")
+    assert len(Catalog(ListGw(), path=tmp_path / "old.json")) == len(cat) and Catalog(ListGw(), path=tmp_path / "old.json")._day is None
     # 重開沿用快取；某一類失敗時保留上次的清單
     again = Catalog(ListGw(fail=("OPTION",)), path=tmp_path / "c.json")
     assert again.search("TXO")["total"] == 2

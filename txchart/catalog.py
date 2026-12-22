@@ -18,20 +18,21 @@ from pathlib import Path
 
 from .config import user_dir
 from .contracts import is_monthly_future
-from .instruments import DEFAULT_ID, KIND_LABELS, WEEKLY, parse
+from .instruments import DEFAULT_ID, KIND_LABELS, WEEKLY, parse, with_details
 from .sessions import TAIPEI, Session
 
 log = logging.getLogger(__name__)
 
+VERSION = 2  # 清單的抓法改變時加一，舊快取就會重新下載
 RETRY_SECONDS = 60  # 一份清單都還沒有時
 RETRY_PARTIAL_SECONDS = 1800  # 只有部分類別失敗（多半是方案權限）時
 KIND_ORDER = {k: i for i, k in enumerate(KIND_LABELS)}
 # 常用俗名，富果的名稱裡沒有
 ALIASES = {
     "F:TXF": "大台 台指期 台指近 台指近月 FITXN*1", "F:MXF": "小台 小型台指期", "F:TMF": "微台 微型台指期",
-    "I:IR0001": "大盤 加權指數 TAIEX", "I:IR0043": "櫃買指數 OTC",
+    "I:IX0001": "大盤 加權指數 台股 TAIEX", "I:IX0043": "櫃買指數 OTC",
 }
-POPULAR = ("F:TXF", "F:MXF", "F:TMF", "I:IR0001", "S:2330", "S:0050", "F:CDF")
+POPULAR = ("F:TXF", "F:MXF", "F:TMF", "I:IX0001", "S:2330", "S:0050", "F:CDF")
 
 
 def normalize(text: str) -> str:
@@ -87,8 +88,13 @@ def search_items(items: Iterable[Item], query: str, kind: str = "") -> list[Item
 # ---- 富果回傳 → [id, symbol, name, kind, note, extra] -------------------------
 def _stocks(gw) -> list[list[str]]:
     rows = []
-    for market, label in (("TSE", "上市"), ("TIB", "創新板"), ("OTC", "上櫃"), ("ESB", "興櫃")):
-        for it in gw.stock_tickers("EQUITY", market=market):
+    # 上櫃、興櫃一定要連 exchange 一起給，只給 market 會回傳空清單
+    for label, where in (("上市", {"market": "TSE"}), ("創新板", {"market": "TIB"}),
+                         ("上櫃", {"market": "OTC", "exchange": "TPEx"}), ("興櫃", {"market": "ESB", "exchange": "TPEx"})):
+        items = gw.stock_tickers("EQUITY", **where)
+        if not items:
+            log.warning("商品清單：富果沒有回傳任何%s股票", label)
+        for it in items:
             sym = it.get("symbol", "")
             rows.append([f"S:{sym}", sym, it.get("name", ""), "etf" if sym.startswith("00") else "stock", label, ""])
     return rows
@@ -115,23 +121,28 @@ def _derivatives(gw, type_: str) -> list[list[str]]:
     prefix = "O" if type_ == "OPTION" else "C"
     products = {p.get("symbol", ""): p for p in gw.products(type_)}
     tickers = gw.tickers(None, Session.DAY, type_) or gw.tickers(None, Session.NIGHT, type_)
-    rows, months = [], {}
+    rows, months, skipped = [], {}, []
     for it in tickers:
         sym = it.get("symbol", "")
         try:
             inst = parse(f"{prefix}:{sym}")
         except ValueError:
-            continue  # 價差合約（TXFA7/B7）等
+            if "/" not in sym:  # 價差合約（TXFA7/B7）本來就不列
+                skipped.append(sym)
+            continue
+        inst = with_details(inst, it)
         product = products.get(inst.root) or products.get(inst.product) or {}
         name = str(it.get("name") or product.get("name") or sym)
         note = _month_label(inst.contract_month)
         extra = f"{product.get('name', '')} {product.get('underlyingSymbol') or ''}"
         if type_ == "OPTION":
             note += " 買權" if inst.call_put == "CALL" else " 賣權"
-            extra += f" {inst.strikes[0]} {inst.call_put}"
+            extra += f" {inst.strikes[0]:g} {inst.call_put}"
         elif is_monthly_future(sym, inst.root) and inst.root not in WEEKLY:
             months.setdefault(inst.root, (product.get("name") or name.rstrip("0123456789"), extra))
         rows.append([inst.id, sym, name, inst.kind, note, extra])
+    if skipped:
+        log.warning("商品清單：略過 %d 個看不懂的合約代碼，例如 %s", len(skipped), "、".join(skipped[:5]))
     near = [[f"F:{root}", root, name, "future", "近月連續", extra] for root, (name, extra) in months.items()]
     return near + rows
 
@@ -163,7 +174,7 @@ class Catalog:
     def _read(self) -> None:
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
-            self._set(raw["groups"], raw["day"])
+            self._set(raw["groups"], raw["day"] if raw.get("version") == VERSION else None)
         except FileNotFoundError:
             pass
         except (OSError, ValueError, KeyError, TypeError, IndexError):
@@ -198,7 +209,7 @@ class Catalog:
             try:
                 self.path.parent.mkdir(parents=True, exist_ok=True)
                 tmp = self.path.with_suffix(".tmp")
-                tmp.write_text(json.dumps({"day": self._day or "", "groups": groups}, ensure_ascii=False), encoding="utf-8")
+                tmp.write_text(json.dumps({"version": VERSION, "day": self._day or "", "groups": groups}, ensure_ascii=False), encoding="utf-8")
                 tmp.replace(self.path)
             except OSError:
                 log.warning("商品清單快取寫入失敗")

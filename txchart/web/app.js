@@ -271,7 +271,7 @@
   const emptyEl = document.getElementById('empty');
   function showEmpty(text) {
     emptyEl.hidden = barsByTime.size > 0;
-    emptyEl.textContent = text || (info.state === 'error' ? info.message : info.state === 'loading' ? '載入中…' : '尚無資料');
+    emptyEl.textContent = text || (info.state === 'error' ? info.message : info.state === 'loading' ? '載入中…' : info.note || '尚無資料');
   }
 
   // ---- 週期切換 -------------------------------------------------------------
