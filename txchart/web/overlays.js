@@ -345,7 +345,7 @@
     const until = anchor;
     let data = { overlays: {} };
     try {
-      data = await (await fetch(`/api/overlays?tf=${tf}` + (until !== null ? `&until=${until}` : ''))).json();
+      data = await (await fetch(tx.api(`/api/overlays?tf=${tf}` + (until !== null ? `&until=${until}` : '')))).json();
     } catch (_) { return; }
     if (my !== seq || tf !== tx.tf || until !== anchor) return; // 已有較新的請求
     const all = Object.values(data.overlays || {}).flat();

@@ -57,6 +57,8 @@
   let width = 1;
   let lastPointer = 'mouse'; // 最近一次是滑鼠還是手指（手指時端點畫大一點）
 
+  let saved = {}; // 商品代號 → 繪圖：每個商品各自一份
+
   const layout = tx.layout || {};
   const saveLayout = tx.saveLayout || (() => {});
   magnet = !!layout.magnet;
@@ -71,8 +73,14 @@
   // - 比已載入的 K 棒更早：向程式查詢實際落在第幾根（只載入最近幾千根，不能用固定間隔推算）。
   // - 最新一根之後（未來）：依交易時段（日盤 08:45–13:45、夜盤 15:00–05:00、跳過週末）推算之後的 K 棒時間。
   const ts = chart.timeScale();
-  const DAY = 86400, DAY_OPEN = 31500, DAY_CLOSE = 49500, NIGHT_OPEN = 54000, NIGHT_CLOSE = 18000;
-  const NIGHT_LEN = DAY - NIGHT_OPEN + NIGHT_CLOSE;
+  const DAY = 86400;
+  let DAY_OPEN, DAY_CLOSE, NIGHT_OPEN, NIGHT_CLOSE, NIGHT_LEN; // 目前商品的交易時段（預設台指期）
+  function useSchedule({ day, night }) {
+    [DAY_OPEN, DAY_CLOSE] = day;
+    [NIGHT_OPEN, NIGHT_CLOSE] = night || [Infinity, -1]; // 沒有夜盤：任何時間都不算夜盤
+    NIGHT_LEN = DAY - NIGHT_OPEN + NIGHT_CLOSE;
+  }
+  useSchedule(tx.info.schedule);
   const dow = (t) => (Math.floor(t / DAY) + 4) % 7; // 0＝週日（圖表時間是「台北時間當 UTC」的秒數）
   const isWeekday = (d) => { const w = dow(d); return w >= 1 && w <= 5; };
   const nextWeekday = (d) => { while (!isWeekday(d)) d += DAY; return d; };
@@ -120,7 +128,7 @@
     for (let d = d0; ; d += DAY) {
       if (!isWeekday(d)) continue;
       if (d + DAY_OPEN > t) return d + DAY_OPEN;
-      if (d + NIGHT_OPEN > t) return d + NIGHT_OPEN;
+      if (NIGHT_OPEN < DAY && d + NIGHT_OPEN > t) return d + NIGHT_OPEN;
     }
   }
   function nextBar(t, tf) {
@@ -151,7 +159,7 @@
       if (!keys.length) return;
       keys.forEach((k) => past.map.set(k, undefined)); // 查詢中，不重複問
       try {
-        const res = await fetch(`/api/bar_pos?tf=${tf}&ref=${ref}&t=${keys.join(',')}`);
+        const res = await fetch(tx.api(`/api/bar_pos?tf=${tf}&ref=${ref}&t=${keys.join(',')}`));
         const data = await res.json();
         if (past.tf !== tf || past.ref !== ref) return;
         keys.forEach((k, i) => past.map.set(k, data.pos?.[i] ?? null));
@@ -227,6 +235,7 @@
   }
   const X = (t) => { const l = timeToLogical(t); return l === null ? null : lx(l); };
   const Y = (p) => candles.priceToCoordinate(p);
+  const snap = (p) => Number(p.toFixed(tx.info.decimals)); // 價格對齊商品的小數位
   function pointAt(x, y) {
     const l = ts.coordinateToLogical(x);
     let p = candles.coordinateToPrice(y);
@@ -237,7 +246,7 @@
       const b = tx.barAt(barTime(Math.round(l)));
       if (b) p = [b.open, b.high, b.low, b.close].reduce((m, v) => (Math.abs(v - p) < Math.abs(m - p) ? v : m));
     }
-    return { t, p: Math.round(p) };
+    return { t, p: snap(p) };
   }
 
   // ---- 繪製 -----------------------------------------------------------------
@@ -246,7 +255,7 @@
     return ((n >> 16) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000 > 150 ? '#000000' : '#ffffff';
   };
   const alpha = (hex, a) => hex + Math.round(a * 255).toString(16).padStart(2, '0');
-  const fmtP = (p) => Number(p).toLocaleString('en-US', { maximumFractionDigits: 1 });
+  const fmtP = (p) => Number(p).toLocaleString('en-US', { maximumFractionDigits: tx.digits });
   const FONT = '12px "Microsoft JhengHei", "PingFang TC", sans-serif';
 
   // 兩點連線延伸到畫布邊緣（ray 只往第二點方向延伸）
@@ -462,10 +471,19 @@
 
   // ---- 儲存 -----------------------------------------------------------------
   let saveTimer = null;
+  let unsaved = null;
   function save() {
+    const id = tx.symbolId;
+    saved[id] = drawings;
+    unsaved = id === tx.DEFAULT_SYMBOL ? { drawings } : { symbol_drawings: { [id]: drawings } };
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => tx.saveSettings({ drawings }), 500);
+    saveTimer = setTimeout(flush, 500);
     updateButtons();
+  }
+  function flush() {
+    clearTimeout(saveTimer);
+    if (unsaved) tx.saveSettings(unsaved);
+    unsaved = null;
   }
   let seq = 0;
   const newId = () => 'd' + Date.now().toString(36) + (seq++).toString(36);
@@ -596,7 +614,7 @@
         if (l === null || p === null || drag.startL === null || drag.startP === null) return;
         // 以整根 K 為單位左右移動，每個點在自己那根 K 內的位置不變；只上下移動時時間完全不動
         const dl = Math.round(l - drag.startL), dp = p - drag.startP;
-        d.points = drag.orig.map((o) => ({ t: shiftTime(o.t, dl), p: Math.round(o.p + dp) }));
+        d.points = drag.orig.map((o) => ({ t: shiftTime(o.t, dl), p: snap(o.p + dp) }));
       }
       redraw();
       return;
@@ -781,13 +799,23 @@
   // 給除錯／測試看目前的圖形與換算結果
   tx.drawing = { list: () => drawings, x: X, y: Y, logical: timeToLogical, hit: (x, y, tol) => hitTest(x, y, tol), get selected() { return selected; } };
   tx.onReload.push(redraw);
+  // 切換商品：先存好舊商品的圖形，再換成新商品自己的
+  tx.onInfo.push((info) => { useSchedule(info.schedule); fut = { tf: null, from: null, times: [] }; });
+  tx.onSymbol.push((id) => {
+    flush();
+    past = { tf: null, ref: null, map: new Map(), asking: new Set() };
+    drawings = saved[id] || [];
+    selected = drag = null;
+    setTool('cursor');
+  });
 
   color = layout.drawColor || tx.color('--draw');
   showBar(layout.draw ?? !isPhone(), false);
   setTool('cursor');
   tx.ready.then((s) => {
     if (!s) return;
-    drawings = Array.isArray(s.drawings) ? s.drawings : [];
+    saved = { ...(s.symbol_drawings || {}), [tx.DEFAULT_SYMBOL]: Array.isArray(s.drawings) ? s.drawings : [] };
+    drawings = saved[tx.symbolId] || [];
     updateButtons();
     redraw();
   });

@@ -158,7 +158,7 @@ if (typeof module !== 'undefined' && module.exports) {
       mgLine = null;
     }
 
-    const round = (v) => Math.round(v * 10) / 10;
+    const round = (v) => Number(v.toFixed(tx.digits));
     // 第 i 根在多頭／空頭線上的資料點；不是那個方向就放空白點。
     // 圖表元件會把空白點兩側連起來，所以一段趨勢的最後一點設成透明（線段顏色取起點），線就在轉向處斷開（同 plot.style_linebr）
     function stPoints(i) {
@@ -264,10 +264,10 @@ if (typeof module !== 'undefined' && module.exports) {
       const p = st && st.on ? TXTREND.stLine(sst, i) : null;
       if (p) {
         const color = p.trend === 1 ? st.up_color : st.dn_color;
-        out += `<span class="ma-val" style="color:${color}">ST ${p.trend === 1 ? '多' : '空'} <b style="color:${color}">${p.value.toFixed(1)}</b></span>`;
+        out += `<span class="ma-val" style="color:${color}">ST ${p.trend === 1 ? '多' : '空'} <b style="color:${color}">${p.value.toFixed(tx.digits)}</b></span>`;
       }
       if (mg && mg.on && mgv[i] != null) {
-        out += `<span class="ma-val" style="color:${mg.color}">MG${mg.period} <b style="color:${mg.color}">${mgv[i].toFixed(1)}</b></span>`;
+        out += `<span class="ma-val" style="color:${mg.color}">MG${mg.period} <b style="color:${mg.color}">${mgv[i].toFixed(tx.digits)}</b></span>`;
       }
       return out;
     });

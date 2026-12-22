@@ -16,7 +16,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from ..models import Bar
-from ..sessions import session_of
+from .market import fmt, session_key
 from .shapes import HLine, Marker, Shape
 from .swings import Pivot, atr, find_pivots
 
@@ -102,8 +102,7 @@ def session_levels(bars: Sequence[Bar]) -> tuple[Bar, float, float] | None:
     groups: list[list[Bar]] = []
     last_start = None
     for b in bars:
-        win = session_of(b.time)
-        start = win.start if win else None
+        start = session_key(b.time)
         if not groups or start != last_start:
             groups.append([])
             last_start = start
@@ -145,6 +144,6 @@ def shapes(
         lv = session_levels(bars)
         if lv is not None:
             first, hi_p, lo_p = lv
-            out.append(HLine(first.time, None, hi_p, "liq-session", f"前盤高 {hi_p:,.0f}"))
-            out.append(HLine(first.time, None, lo_p, "liq-session", f"前盤低 {lo_p:,.0f}"))
+            out.append(HLine(first.time, None, hi_p, "liq-session", f"前盤高 {fmt(hi_p)}"))
+            out.append(HLine(first.time, None, lo_p, "liq-session", f"前盤低 {fmt(lo_p)}"))
     return out

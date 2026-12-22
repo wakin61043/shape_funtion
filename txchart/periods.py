@@ -14,7 +14,7 @@ from collections.abc import Iterable, Mapping
 from datetime import date, datetime, time, timedelta
 
 from .models import Bar
-from .sessions import TAIPEI, Session, session_of, trading_day
+from .sessions import TAIPEI, TX_SCHEDULE, Schedule, Session, session_of, trading_day
 
 
 def day_time(d: date) -> datetime:
@@ -30,19 +30,19 @@ def period_key(d: date, tf: str) -> date:
     return d
 
 
-def count_day(ts: datetime, with_night: bool) -> date | None:
+def count_day(ts: datetime, with_night: bool, sched: Schedule = TX_SCHEDULE) -> date | None:
     """這個時間的成交算在哪個交易日的日 K；不算（休市、或不含夜盤時的夜盤）回傳 None。"""
-    win = session_of(ts)
+    win = session_of(ts, sched)
     if win is None or (not with_night and win.session is Session.NIGHT):
         return None
-    return trading_day(ts)
+    return trading_day(ts, sched)
 
 
-def minutes_to_daily(minutes: Iterable[Bar], with_night: bool) -> dict[date, Bar]:
+def minutes_to_daily(minutes: Iterable[Bar], with_night: bool, sched: Schedule = TX_SCHEDULE) -> dict[date, Bar]:
     """依時間排序的 1 分 K → 每個交易日一根日 K。"""
     out: dict[date, Bar] = {}
     for b in minutes:
-        td = count_day(b.time, with_night)
+        td = count_day(b.time, with_night, sched)
         if td is None:
             continue
         cur = out.get(td)

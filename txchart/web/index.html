@@ -21,7 +21,9 @@
 <body>
 <header class="bar">
   <div class="sym">
-    <span id="symbol">—</span>
+    <button id="sym-open" class="sym-open" type="button" aria-haspopup="dialog" title="切換商品（按 / 鍵）">
+      <span id="symbol">—</span><span id="symname" class="symname"></span><span class="caret" aria-hidden="true">▾</span>
+    </button>
     <span id="last" class="price">—</span>
     <span id="chg" class="chg"></span>
   </div>
@@ -96,6 +98,16 @@
   </section>
  </aside>
 </main>
+<dialog id="symdlg" class="symdlg" aria-label="搜尋商品">
+  <div class="sym-search">
+    <input id="sym-q" type="search" placeholder="代碼或名稱，例如 2330、台積電 期貨" autocomplete="off" autocapitalize="off" spellcheck="false"
+      role="combobox" aria-expanded="true" aria-controls="sym-list" aria-label="代碼或名稱">
+    <button id="sym-close" class="link" type="button">關閉</button>
+  </div>
+  <div id="sym-kinds" class="sym-kinds" role="group" aria-label="商品種類"></div>
+  <p id="sym-msg" class="sym-msg" role="status"></p>
+  <div id="sym-list" class="sym-list" role="listbox" aria-label="搜尋結果"></div>
+</dialog>
 <footer class="foot">圖表元件：<a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts™</a></footer>
 <script src="vendor/lightweight-charts.standalone.production.js"></script>
 <script src="app.js"></script>
@@ -108,6 +120,7 @@
 <script src="depth.js"></script>
 <script src="draw.js"></script>
 <script src="order.js"></script>
+<script src="symbols.js"></script>
 <script>
   // 網頁版：註冊 service worker，手機才能「加到主畫面」當 App 開
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('/sw.js');

@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from ..models import Bar
+from .market import fmt, rnd
 from .shapes import HLine, Polyline, Shape
 
 RETRACEMENTS = (0.0, 0.236, 0.382, 0.5, 0.618, 0.786, 1.0)
@@ -50,5 +51,5 @@ def shapes(bars: Sequence[Bar], lookback: int = 120, extensions: bool = False) -
     ]
     for r, price in leg.levels:
         style = "fib-key" if r in (0.5, 0.618) else "fib"
-        out.append(HLine(t0, None, round(price, 1), style, f"{r:g}  {price:,.0f}", dashed=r > 1))
+        out.append(HLine(t0, None, rnd(price), style, f"{r:g}  {fmt(price)}", dashed=r > 1))
     return out

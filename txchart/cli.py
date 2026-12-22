@@ -3,6 +3,7 @@
     txchart contract                 顯示目前近月合約
     txchart verify --days 5          比對自行合成的 5/10/15/30/60 分 K、日 K 與富果官方 K
     txchart history                  下載（補齊）近兩年 5～240 分 K 與日 K 歷史，列出各週期的筆數與起訖
+    txchart product 台積電 F:CDF     搜尋商品並檢查歷史、交易時段、即時連線是否正常
     txchart watch --tf 5             即時顯示指定週期的 K 棒更新
     txchart app                      開啟看盤視窗（--demo 不需金鑰）
     txchart serve                    網頁版伺服器（雲端主機或讓手機連線，需設定 TXCHART_PASSWORD）
@@ -138,6 +139,59 @@ def cmd_history(gw: FugleGateway, args) -> int:
     return 0
 
 
+def cmd_product(gw: FugleGateway, args) -> int:
+    """逐一檢查商品：交易時段、歷史 K 筆數與起訖、即時連線。確認富果權限與各類商品的資料格式。"""
+    from .catalog import Catalog
+    from .instruments import parse
+    from .service import ProductService
+
+    catalog = None
+    ok = True
+    for text in args.items:
+        try:
+            inst = parse(text)
+        except ValueError:
+            if catalog is None:
+                catalog = Catalog(gw)
+                print("下載商品清單…")
+                catalog.refresh()
+                print(f"共 {len(catalog)} 項" + (f"，下載失敗：{'、'.join(catalog.failed)}" if catalog.failed else ""))
+            hits = catalog.search(text)["items"]
+            print(f"\n搜尋「{text}」：")
+            for it in hits[:8]:
+                print(f"  {it['id']:<16}{it['name']}（{it['kind_label']}・{it['note']}）")
+            if not hits:
+                print("  找不到")
+                ok = False
+                continue
+            inst = parse(hits[0]["id"])
+        svc = ProductService(gw.api_key, inst, history_days=args.days, gateway=gw)
+        print(f"\n[{inst.id}] 載入中…")
+        try:
+            svc._load_contract()
+            regular, night = svc.history.daily()
+        except Exception as exc:  # noqa: BLE001
+            print(f"  失敗：{exc}")
+            ok = False
+            svc.stop()
+            continue
+        time.sleep(3)
+        st = svc.status()
+        sched = svc.store.schedule
+        hours = f"日盤 {sched.day_open:%H:%M}–{sched.day_close:%H:%M}"
+        if sched.has_night:
+            hours += f"，夜盤 {sched.night_open:%H:%M}–{sched.night_close:%H:%M}"
+        minutes = svc.store.bars(1)
+        connected = bool(svc._feed and svc._feed.connected)
+        print(f"  {st['name']}　{hours}　小數 {st['decimals']} 位　參考價 {st['reference']}")
+        print(f"  1 分 K：{len(minutes)} 根；日 K：日盤 {len(regular)} 根、夜盤 {len(night)} 根；即時連線：{'正常' if connected else '沒連上'}")
+        for b in minutes[-2:]:
+            print(f"    {b.time:%Y-%m-%d %H:%M}  開 {b.open} 高 {b.high} 低 {b.low} 收 {b.close} 量 {b.volume:g}")
+        ok = ok and bool(minutes or regular) and connected
+        svc.stop()
+    return 0 if ok else 1
+
+
 def _missing_days(bars5: list[Bar], regular: dict) -> list:
     """5 分 K 範圍內，日 K（日盤）有成交、但 5 分 K 沒有任何日盤 K 棒的交易日。"""
     if not bars5:
@@ -176,6 +230,29 @@ def _already_serving(port: int) -> bool:
             return r.status == 200
     except OSError:
         return False
+
+
+def _products(source, days: int) -> dict:
+    """其他商品的開啟方式與商品清單（給 ChartServer）。所有商品共用同一個富果連線設定與查詢額度。"""
+    from .demo import DemoCatalog, DemoService
+
+    if isinstance(source, DemoService):
+        def open_demo(inst):
+            svc = DemoService(history_days=days, inst=inst)
+            svc.start()
+            return svc
+
+        return {"opener": open_demo, "catalog": DemoCatalog()}
+
+    from .catalog import Catalog
+    from .service import ProductService
+
+    def open_product(inst):
+        svc = ProductService(source.api_key, inst, history_days=days, gateway=source.gw)
+        svc.start_async()
+        return svc
+
+    return {"opener": open_product, "catalog": Catalog(source.gw)}
 
 
 def cmd_app(args) -> int:
@@ -219,12 +296,12 @@ def cmd_app(args) -> int:
         if is_frozen():
             input("按 Enter 關閉視窗…")
         return 1
-    server = ChartServer(source, port=args.port)
+    server = ChartServer(source, port=args.port, **_products(source, args.days))
     server.start()
     print(f"看盤程式已啟動：{server.url}（關閉視窗或按 Ctrl+C 結束）")
     if not args.no_window:
         open_window(server.url, Path.home() / ".txchart" / "browser-profile")
-    b = server.broadcaster
+    b = server.hub
     try:
         while True:
             time.sleep(1)
@@ -292,7 +369,8 @@ def cmd_serve(args) -> int:
         source = MarketDataService(key, history_days=args.days)
 
     # 先開伺服器（雲端主機要求盡快開好埠號），資料在背景載入，載完前端會收到 reset 自動重畫
-    server = ChartServer(source, host=args.host, port=args.port, password=password or None, fallback_port=False)
+    server = ChartServer(source, host=args.host, port=args.port, password=password or None, fallback_port=False,
+                         **_products(source, args.days))
     server.start()
 
     def load() -> None:
@@ -419,6 +497,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--show", type=int, default=10, help="每個週期最多列出幾筆差異")
     p = sub.add_parser("history", help="下載（補齊）近兩年 5～240 分 K 與日 K 歷史")
     p.add_argument("--days", type=int, default=HISTORY_DAYS, help=f"分 K 要幾天，預設 {HISTORY_DAYS}（兩年）")
+    p = sub.add_parser("product", help="檢查其他商品（股票、ETF、指數、期貨、選擇權、權證）的資料")
+    p.add_argument("items", nargs="+", help="名稱、代碼或商品代號（例：台積電、S:2330、F:CDF）")
+    p.add_argument("--days", type=int, default=5)
     p = sub.add_parser("watch", help="即時顯示 K 棒")
     p.add_argument("--tf", type=parse_tf, default=5, help="1、5、10、15、30、60、240，或 D、W、M")
     p.add_argument("--days", type=int, default=5)
@@ -480,7 +561,8 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as exc:
         print(exc, file=sys.stderr)
         return 2
-    handlers = {"contract": cmd_contract, "verify": cmd_verify, "watch": cmd_watch, "history": cmd_history}
+    handlers = {"contract": cmd_contract, "verify": cmd_verify, "watch": cmd_watch, "history": cmd_history,
+                "product": cmd_product}
     return handlers[args.cmd](gw, args)
 
 

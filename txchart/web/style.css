@@ -168,6 +168,7 @@ input[type="checkbox"] { accent-color: var(--accent); }
   }
   .sym { grid-area: sym; min-width: 0; gap: 8px; flex-wrap: wrap; }
   #symbol { font-size: 14px; }
+  .symname { max-width: 7em; font-size: 12px; }
   .price { font-size: 19px; }
   .chg { font-size: 12px; }
   .status { grid-area: status; margin-left: 0; gap: 6px; font-size: 12px; justify-self: end; }
@@ -371,3 +372,56 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .dmi-color input[type="color"] { width: 36px; height: 24px; padding: 0; border: 1px solid var(--line); background: none; }
 .wake-status { color: var(--muted); }
 .wake-status.on { color: var(--accent); }
+
+/* ---- 商品搜尋 --------------------------------------------------------------- */
+@media (min-width: 761px) and (max-width: 1500px) { /* 左上角多了商品名稱，週期按鈕縮窄一點，整列才不會折行 */
+  .bar { gap: 12px; }
+  .tfs button { padding: 4px 9px; }
+  .symname { max-width: 7em; }
+}
+.sym-open {
+  display: inline-flex; align-items: baseline; gap: 6px; padding: 2px 8px; margin-left: -8px; cursor: pointer;
+  background: transparent; color: var(--text); border: 1px solid transparent; border-radius: 6px; font: inherit;
+}
+.sym-open:hover { background: var(--hover); border-color: var(--line); }
+.sym-open:focus-visible, .sym-kinds button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.symname { max-width: 12em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.sym-open .caret { color: var(--muted); font-size: 11px; }
+.symdlg {
+  width: min(520px, calc(100vw - 24px)); height: min(620px, calc(100dvh - 80px)); margin: 52px auto auto 12px; padding: 0;
+  background: var(--panel); color: var(--text); border: 1px solid var(--edge); border-radius: 10px; overflow: hidden;
+  box-shadow: 0 12px 40px rgba(0,0,0,0.45);
+}
+.symdlg[open] { display: flex; flex-direction: column; }
+.symdlg::backdrop { background: rgba(0,0,0,0.35); }
+.sym-search { display: flex; gap: 6px; align-items: center; padding: 12px 12px 8px; }
+.sym-search input {
+  flex: 1; min-width: 0; padding: 9px 12px; font: inherit; font-size: 16px; color: var(--text); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 6px;
+}
+.sym-search input:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+.sym-search .link { font-size: 14px; padding: 6px 8px; white-space: nowrap; }
+.sym-kinds { display: flex; gap: 6px; padding: 0 12px 8px; overflow-x: auto; scrollbar-width: none; flex: none; }
+.sym-kinds button {
+  flex: none; padding: 4px 12px; font: inherit; font-size: 13px; cursor: pointer; color: var(--muted);
+  background: transparent; border: 1px solid var(--line); border-radius: 999px;
+}
+.sym-kinds button[aria-pressed="true"] { color: var(--accent-text); background: var(--accent); border-color: var(--accent); }
+.sym-msg { margin: 0; padding: 0 14px 6px; font-size: 12px; color: var(--muted); }
+.sym-msg:empty { display: none; }
+.sym-msg.err { color: var(--up); }
+.sym-list { flex: 1; min-height: 0; overflow-y: auto; border-top: 1px solid var(--line); overscroll-behavior: contain; }
+.sym-list h3 { margin: 0; padding: 8px 14px 4px; font-size: 12px; font-weight: 400; color: var(--muted); }
+.sym-item {
+  display: grid; grid-template-columns: minmax(84px, auto) 1fr auto; gap: 10px; align-items: baseline;
+  padding: 9px 14px; cursor: pointer;
+}
+.sym-item[aria-selected="true"] { background: var(--hover); }
+.sym-item b { font-variant-numeric: tabular-nums; }
+.sym-item .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sym-item .nt { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.sym-item.now b { color: var(--accent); }
+@media (max-width: 760px) {
+  .symdlg { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; border: 0; border-radius: 0; padding-top: env(safe-area-inset-top); }
+  .sym-item { padding: 12px 14px; }
+}

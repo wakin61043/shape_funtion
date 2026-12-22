@@ -10,6 +10,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from ..models import Bar
+from .market import rnd
 from .shapes import HLine, Marker, Polyline, Shape
 from .swings import Pivot, alternate, atr, find_pivots
 
@@ -115,7 +116,7 @@ def shapes(bars: Sequence[Bar], max_patterns: int = 4, **params) -> list[Shape]:
         else:
             a, _ = p.neckline
             out.append(
-                Polyline([(a.time, a.price), (bars[end_i].time, round(_neck_price(p.neckline, end_i), 1))], style, "頸線", dashed=True)
+                Polyline([(a.time, a.price), (bars[end_i].time, rnd(_neck_price(p.neckline, end_i)))], style, "頸線", dashed=True)
             )
         top = max(x.price for x in p.points)
         bottom = min(x.price for x in p.points)

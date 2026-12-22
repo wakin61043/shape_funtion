@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from ..models import Bar
+from .market import rnd
 from .shapes import Box, Shape
 from .swings import atr, find_pivots
 
@@ -85,8 +86,8 @@ def shapes(bars: Sequence[Bar], **params) -> list[Shape]:
             Box(
                 start=bars[z.first_index].time,
                 end=None,
-                top=round(z.top, 1),
-                bottom=round(z.bottom, 1),
+                top=rnd(z.top),
+                bottom=rnd(z.bottom),
                 style="sr-res" if resistance else "sr-sup",
                 label=f"{'壓力' if resistance else '支撐'} ×{z.touches}",
             )

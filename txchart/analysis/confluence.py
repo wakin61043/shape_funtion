@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 from ..models import Bar
-from ..sessions import session_of
+from .market import session_key, session_of
 from .shapes import Marker, Shape
 from .swings import atr, find_pivots
 from .vwap import vwap_series
@@ -72,7 +72,7 @@ class _Levels:
         last = object()
         for i, b in enumerate(bars):
             win = session_of(b.time)
-            start = win.start if win else None
+            start = session_key(b.time)
             if start != last:
                 self.groups.append([])
                 self.is_day.append(bool(win and win.start.hour < 12))

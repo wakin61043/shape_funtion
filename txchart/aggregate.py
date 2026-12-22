@@ -5,17 +5,17 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from .models import Bar
-from .sessions import bucket_start
+from .sessions import TX_SCHEDULE, Schedule, bucket_start
 
 
-def resample(bars: Iterable[Bar], timeframe: int) -> list[Bar]:
+def resample(bars: Iterable[Bar], timeframe: int, sched: Schedule = TX_SCHEDULE) -> list[Bar]:
     """把依時間排序的 1 分 K 合成為 timeframe 分 K（依盤別開盤時間切段）。
 
     非交易時段的 K 棒會被丟棄。
     """
     out: list[Bar] = []
     for bar in bars:
-        start = bucket_start(bar.time, timeframe)
+        start = bucket_start(bar.time, timeframe, sched)
         if start is None:
             continue
         if out and out[-1].time == start:
