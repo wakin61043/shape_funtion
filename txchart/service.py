@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections import Counter
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 
 from .contracts import DISPLAY_SYMBOL, SETTLEMENT_CUTOFF, Contract, pick_front_month
 from .fugle_api import Cancelled, FugleGateway, explain_error, parse_iso
@@ -77,6 +77,7 @@ class MarketDataService:
         self._roll_thread: threading.Thread | None = None
         self._daily_thread: threading.Thread | None = None
         self._backfilled = False  # 第一次回補完成了沒
+        self._partial_minute: datetime | None = None  # 連線當下那一分鐘：連線前的成交沒收到，走完後用 API 的 K 補正
         self.roll_cutoff = SETTLEMENT_CUTOFF  # 結算日這個時間之後改看下一個月份
 
     # ---- 生命週期 ---------------------------------------------------------
@@ -199,6 +200,7 @@ class MarketDataService:
         with self._lock:
             pending, self._buffer = self._buffer or [], None
             self._backfilled = True
+            self._partial_minute = now_minute
         if now_minute is None and completed:
             # 已收盤：最後一根（含收盤集合競價）API 都有了，暫存的收盤成交不要再算一次
             pending = [t for t in pending if (bucket_start(t.time, 1, self.store.schedule) or t.time) > completed[-1].time]
@@ -214,12 +216,31 @@ class MarketDataService:
                 return
         self.store.apply_trade(trade.time, trade.price, trade.size)
 
+    def _fix_partial_minute(self, now: datetime) -> None:
+        """連線當下那一分鐘走完後，用 API 完成的 1 分 K 覆蓋（開盤價、高低、量才完整）。"""
+        minute = self._partial_minute
+        if minute is None or self.contract is None or now < minute + timedelta(seconds=75):  # 多等 15 秒讓 API 更新
+            return
+        if now > minute + timedelta(minutes=5) or session_of(now, self.store.schedule) is None:
+            self._partial_minute = None  # 一直拿不到，或已收盤（最後一根要含集合競價，不能只用單一根覆蓋）
+            return
+        bar = next((b for b in self._fetch_today(self.contract) if b.time == minute), None)
+        if bar is None:
+            return
+        self.store.upsert_minute(bar)
+        if self._partial_minute == minute:  # 期間沒有重新連線
+            self._partial_minute = None
+
     def _watch_roll(self) -> None:
         while not self._stop.wait(30):
             c = self.contract
             if c is None:
                 continue
             now = datetime.now(TAIPEI)
+            try:
+                self._fix_partial_minute(now)
+            except Exception:  # noqa: BLE001
+                log.warning("連線那一分鐘補正失敗，稍後再試", exc_info=True)
             if now.date() > c.end_date or (
                 now.date() == c.end_date and now.timetz().replace(tzinfo=None) >= self.roll_cutoff
             ):
@@ -417,11 +438,12 @@ class ProductService(MarketDataService):
     def _watch_roll(self) -> None:
         if self.inst.continuous:
             return super()._watch_roll()
-        if self.inst.derivative:
-            return None
         while not self._stop.wait(30):
             try:
-                self._refresh_stock(datetime.now(TAIPEI))
+                now = datetime.now(TAIPEI)
+                self._fix_partial_minute(now)
+                if not self.inst.derivative:
+                    self._refresh_stock(now)
             except Exception:  # noqa: BLE001
                 log.warning("%s 定時更新失敗", self.inst.symbol, exc_info=True)
         return None

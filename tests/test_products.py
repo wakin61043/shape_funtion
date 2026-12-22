@@ -4,7 +4,7 @@ import json
 import threading
 import urllib.error
 import urllib.request
-from datetime import date, time, timedelta
+from datetime import date, datetime, time, timedelta
 
 import pytest
 
@@ -283,6 +283,33 @@ def test_product_service_option(no_ws):
     missing = ProductService("k", parse("O:CDO02000A7", TODAY), gateway=FakeGw())
     missing._start_loop()
     assert missing.status()["state"] == "error" and "到期" in missing.status()["message"]
+
+
+def test_first_minute_and_index_volume_are_corrected(no_ws, monkeypatch):
+    """連線當下那一分鐘只收到後半段成交，走完後換成 API 的 K；指數的量也由 API 補上。"""
+    import txchart.service as service
+
+    clock = [tp("2026-12-21 09:05:07")]
+    monkeypatch.setattr(service, "datetime", type("D", (datetime,), {"now": classmethod(lambda cls, tz=None: clock[0])}))
+    api = [Bar(tp("2026-12-21 09:05"), 1000, 1002, 999, 1001, 86), Bar(tp("2026-12-21 09:06"), 1001, 1001, 1001, 1001, 5)]
+    for sid, unit in (("S:2330", 1), ("I:IX0001", 1e8)):
+        clock[0] = tp("2026-12-21 09:05:07")
+        gw = FakeGw()
+        svc = ProductService("k", parse(sid), history_days=5, gateway=gw)
+        svc._load_contract()
+        gw.stock_intraday = lambda symbol: [Bar(b.time, b.open, b.high, b.low, b.close, b.volume * unit) for b in api]
+        size = 77 if unit == 1 else 0
+        svc.store.apply_trade(tp("2026-12-21 09:05:20"), 1001, size)
+        svc._fix_partial_minute(tp("2026-12-21 09:05:50"))  # 還沒走完，不動
+        assert svc.store.last(1).volume == size
+        svc.store.apply_trade(tp("2026-12-21 09:06:01"), 1001, 0)
+        svc._fix_partial_minute(tp("2026-12-21 09:06:20"))
+        first = svc.store.tail(1, 2)[0]
+        assert (first.open, first.volume) == (1000, 86) and svc.store.tail(5, 1)[0].volume == 86
+        assert svc._partial_minute is None and svc.store.last(1).volume == 0  # 進行中的那根不動
+        if unit != 1:
+            svc._refresh_stock(tp("2026-12-21 09:07:10"))
+            assert svc.store.last(1).volume == 5
 
 
 def test_product_service_unknown_symbol_stops_with_message(no_ws):
