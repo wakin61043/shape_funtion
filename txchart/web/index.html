@@ -42,7 +42,7 @@
   <div class="tools">
     <button id="draw-toggle" class="gear" type="button" aria-controls="drawbar" aria-pressed="false" title="繪圖工具">✏<span class="wide"> 繪圖</span></button>
     <button id="side-toggle" class="gear" type="button" aria-controls="side" aria-pressed="false" title="最佳五檔／成交明細">▤<span class="wide"> 五檔明細</span></button>
-    <button id="ob-open" class="gear ob-chip" type="button" aria-controls="orderbox" aria-expanded="false" title="00631L 當沖下單匣"><span class="wide">下單匣</span><span class="ob-narrow">下單</span></button>
+    <button id="ob-open" class="gear ob-chip" type="button" aria-controls="orderbox" aria-expanded="false" title="台指期模擬下單、00631L 當沖試算"><span class="wide">下單匣</span><span class="ob-narrow">下單</span></button>
     <button id="gear" class="gear" type="button" aria-controls="panel" aria-expanded="false">⚙<span class="wide"> 分析設定</span></button>
   </div>
   <div class="status"><span id="dot" class="dot"></span><span id="state">連線中</span><span id="clock" class="clock"></span></div>
@@ -65,7 +65,15 @@
     <p class="panel-note">修改會自動儲存，所有週期共用，下次開啟沿用。</p>
   </aside>
   <aside id="orderbox" class="panel ob" hidden aria-label="下單匣">
-    <div class="panel-head"><strong>下單匣・00631L</strong><button id="ob-close" class="link" type="button" aria-label="關閉">✕</button></div>
+    <div class="panel-head">
+      <div class="ob-tabs" role="tablist" aria-label="下單匣">
+        <button id="ob-tab-paper" type="button" role="tab" aria-selected="true" aria-controls="ob-paper">台指期模擬</button>
+        <button id="ob-tab-calc" type="button" role="tab" aria-selected="false" aria-controls="ob-calc">00631L 試算</button>
+      </div>
+      <button id="ob-close" class="link" type="button" aria-label="關閉">✕</button>
+    </div>
+    <div id="ob-paper" class="pp" role="tabpanel" aria-labelledby="ob-tab-paper"></div>
+    <div id="ob-calc" role="tabpanel" aria-labelledby="ob-tab-calc" hidden>
     <div class="ob-side" role="radiogroup" aria-label="方向">
       <label><input type="radio" name="ob-side" value="long" checked>做多<small>先買後賣</small></label>
       <label><input type="radio" name="ob-side" value="short">做空<small>先賣後買</small></label>
@@ -80,6 +88,7 @@
       <div class="sl"><dt>停損價（含費用虧 1%）</dt><dd id="ob-sl">—</dd><dd id="ob-sl-sub" class="sub"></dd></div>
     </dl>
     <p id="ob-msg" class="ob-msg" role="status"></p>
+    </div>
   </aside>
  </div>
  <div id="split-side" class="splitter split-v" role="separator" aria-orientation="vertical" aria-label="調整右側欄寬度" hidden></div>
@@ -120,6 +129,7 @@
 <script src="depth.js"></script>
 <script src="draw.js"></script>
 <script src="order.js"></script>
+<script src="paper.js"></script>
 <script src="symbols.js"></script>
 <script>
   // 網頁版：註冊 service worker，手機才能「加到主畫面」當 App 開

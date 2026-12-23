@@ -15,6 +15,10 @@
 - GET /api/stream*         Server-Sent Events：bars（只含變動的 K 棒）、reset、status、book、trades、tape
 - GET/POST /login          網頁版密碼登入（有設定 TXCHART_PASSWORD 時）
 - GET /healthz             健康檢查（雲端主機用，不需登入）
+- GET /api/paper          模擬下單帳戶（台指期）：部位、委託、成交、損益
+- POST /api/paper/order {"side": "buy|sell", "type": "market|limit|stop", "qty", "price", "tp_pts", "sl_pts"}
+  POST /api/paper/cancel {"id"}、/close {}、/protect {"tp", "sl"}、/config {"product", "fee", "margin"}、/reset {"capital"}
+                           都回傳更新後的帳戶；有變動時推送 paper（整份）與 paper_mark（只有隨價格變的數字）
 - GET /api/order/quote?price=30&lots=5&side=long|short   下單匣：總金額、2% 停利價、1% 停損價（含手續費與證交稅）
 
 桌面版只綁 127.0.0.1，外部連不進來；網頁版（txchart serve）對外開放時一定要設密碼。
@@ -39,6 +43,7 @@ from ..analysis import MODULES, run as run_analysis
 from ..analysis.market import Market
 from ..analysis.shapes import Box, HLine, Marker, Polyline, Text
 from ..orderbox import quote as order_quote
+from ..paper import OrderError, PaperBroker
 from ..models import Bar
 from ..sessions import ALL_TIMEFRAMES, TAIPEI, parse_tf
 from ..settings import SettingsStore
@@ -243,6 +248,9 @@ class Broadcaster:
             except queue.Full:
                 log.warning("前端跟不上推送，丟棄一則訊息")
 
+    def push(self, event: str, data: Any) -> None:
+        self._send(event, data)
+
     def flush(self) -> None:
         with self._lock:
             reset, self._reset = self._reset, False
@@ -283,7 +291,8 @@ class Broadcaster:
 MAX_BODY = 1024 * 1024  # 手機記住的整份設定（含各商品的繪圖）補回時會比較大
 
 
-def make_handler(hub: Hub, settings: SettingsStore, auth: Auth | None = None, catalog=None):
+def make_handler(hub: Hub, settings: SettingsStore, auth: Auth | None = None, catalog=None,
+                 paper: PaperBroker | None = None):
     auth = auth or Auth(None)
 
     class Handler(SimpleHTTPRequestHandler):
@@ -415,6 +424,8 @@ def make_handler(hub: Hub, settings: SettingsStore, auth: Auth | None = None, ca
                 return self._json(tape.snapshot() if tape is not None else {"book": None, "trades": []})
             if url.path == "/api/stream":
                 return self._stream(room, q.get("c", [""])[0][:40])
+            if url.path == "/api/paper" and paper is not None:
+                return self._json(paper.state())
             if url.path == "/api/order/quote":
                 q = parse_qs(url.query)
                 try:
@@ -453,9 +464,32 @@ def make_handler(hub: Hub, settings: SettingsStore, auth: Auth | None = None, ca
                     return self._json({"error": str(exc)}, HTTPStatus.CONFLICT)
                 except ValueError as exc:
                     return self._json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            if url.path.startswith("/api/paper/") and paper is not None:
+                return self._paper(url.path.removeprefix("/api/paper/"), body if isinstance(body, dict) else {})
             if url.path == "/api/settings/reset":
                 return self._json(settings.reset_module(str(body.get("module", ""))))
             return self._json({"error": "找不到"}, HTTPStatus.NOT_FOUND)
+
+        def _paper(self, action: str, body: dict) -> None:
+            get = body.get
+            try:
+                if action == "order":
+                    out = paper.order(get("side"), get("type"), get("qty"), get("price"), get("tp_pts"), get("sl_pts"))
+                elif action == "cancel":
+                    out = paper.cancel(get("id"))
+                elif action == "close":
+                    out = paper.close()
+                elif action == "protect":
+                    out = paper.protect(get("tp"), get("sl"))
+                elif action == "config":
+                    out = paper.configure(get("product"), get("fee"), get("margin"))
+                elif action == "reset":
+                    out = paper.reset(get("capital"))
+                else:
+                    return self._json({"error": "找不到"}, HTTPStatus.NOT_FOUND)
+            except OrderError as exc:
+                return self._json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return self._json(out)
 
         def _stream(self, room: Room, viewer: str) -> None:
             self.send_response(HTTPStatus.OK)
@@ -497,15 +531,18 @@ class ChartServer:
         fallback_port: bool = True,
         opener=None,
         catalog=None,
+        paper_path: Path | None = None,
     ):
-        """opener(Instrument)：開啟其他商品的資料來源；catalog：商品清單（搜尋用）。都沒給就只能看台指期。"""
+        """paper_path：模擬下單帳戶的存檔，沒給就只留在記憶體（示範模式）。opener(Instrument)：開啟其他商品的資料來源；catalog：商品清單（搜尋用）。都沒給就只能看台指期。"""
         self.source = source
         self.settings = settings or SettingsStore()
         self.catalog = catalog
         self.hub = Hub(source, self.settings, self._make_room, opener)
         source.store.set_daily_night(self.settings.get()["daily_night"])
         self.auth = Auth(password)
-        handler = make_handler(self.hub, self.settings, self.auth, catalog)
+        self.paper = PaperBroker(source, paper_path)
+        self.paper.subscribe(self._push_paper)
+        handler = make_handler(self.hub, self.settings, self.auth, catalog, self.paper)
         try:
             self.httpd = ThreadingHTTPServer((host, port), handler)
         except OSError:
@@ -514,6 +551,10 @@ class ChartServer:
             log.warning("埠號 %d 已被占用，改用隨機埠號", port)
             self.httpd = ThreadingHTTPServer((host, 0), handler)
         self.httpd.daemon_threads = True
+
+    def _push_paper(self, event: str, data: dict) -> None:
+        for room in self.hub.rooms():  # 看別的商品時，模擬部位的損益也要更新
+            room.broadcaster.push(event, data)
 
     def _make_room(self, sid: str, source) -> Room:
         overlays = OverlayCache(source.store, self.settings, lambda: source.status().get("decimals", 0))
@@ -526,10 +567,12 @@ class ChartServer:
 
     def start(self) -> None:
         self.hub.start()
+        self.paper.start()
         if self.catalog is not None:
             self.catalog.ensure()
         threading.Thread(target=self.httpd.serve_forever, name="http", daemon=True).start()
 
     def stop(self) -> None:
+        self.paper.stop()
         self.hub.stop()
         self.httpd.shutdown()

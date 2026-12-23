@@ -39,6 +39,7 @@ class CandleStore:
         self._listeners: list[Listener] = []
         self._reset_listeners: list[Callable[[], None]] = []
         self._partial_reset_listeners: list[Callable[[tuple], None]] = []
+        self._trade_listeners: list[Callable[[datetime, float], None]] = []
         self._lock = threading.RLock()
 
     # ---- 讀取 -------------------------------------------------------------
@@ -85,6 +86,10 @@ class CandleStore:
 
     def subscribe(self, listener: Listener) -> None:
         self._listeners.append(listener)
+
+    def subscribe_trade(self, listener: Callable[[datetime, float], None]) -> None:
+        """每筆即時成交套用到 K 棒之後呼叫 (時間, 價格)。斷線重連時，會等漏掉的 K 棒補完才接著送。"""
+        self._trade_listeners.append(listener)
 
     def subscribe_reset(self, listener: Callable[[], None]) -> None:
         """整批重載（啟動、換月）後呼叫，圖表應重新讀取 bars()。"""
@@ -200,6 +205,8 @@ class CandleStore:
                     continue
                 self._apply_trade_tf(tf, ts, price, size)
             self._apply_trade_periods(ts, price, size)
+        for fn in self._trade_listeners:  # 不在鎖裡呼叫，監聽者可以再讀 K 棒
+            fn(ts, price)
         return True
 
     # ---- 內部 -------------------------------------------------------------

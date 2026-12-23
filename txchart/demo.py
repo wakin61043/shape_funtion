@@ -157,6 +157,10 @@ class DemoService:
     def stop(self) -> None:
         self._stop.set()
 
+    def now(self) -> datetime:
+        """示範時鐘（比真實時間快，休市時也在走）。"""
+        return self._clock or datetime.now(TAIPEI)
+
     def status(self) -> dict:
         symbol = self.contract.symbol if self.inst.is_default else self.inst.symbol
         return {"symbol": symbol, "state": "demo", "session": "demo", **describe(self.inst, self.store.schedule, self.decimals)}

@@ -255,6 +255,14 @@ def _products(source, days: int) -> dict:
     return {"opener": open_product, "catalog": Catalog(source.gw)}
 
 
+def _paper_path(source):
+    """模擬下單帳戶的存檔位置。示範模式的價格是假的，不存檔，也不動到真行情的模擬帳戶。"""
+    from .config import user_dir
+    from .demo import DemoService
+
+    return None if isinstance(source, DemoService) else user_dir() / "paper.json"
+
+
 def cmd_app(args) -> int:
     from pathlib import Path
 
@@ -296,7 +304,8 @@ def cmd_app(args) -> int:
         if is_frozen():
             input("按 Enter 關閉視窗…")
         return 1
-    server = ChartServer(source, port=args.port, **_products(source, args.days))
+    server = ChartServer(source, port=args.port, paper_path=_paper_path(source),
+                         **_products(source, args.days))
     server.start()
     print(f"看盤程式已啟動：{server.url}（關閉視窗或按 Ctrl+C 結束）")
     if not args.no_window:
@@ -370,7 +379,7 @@ def cmd_serve(args) -> int:
 
     # 先開伺服器（雲端主機要求盡快開好埠號），資料在背景載入，載完前端會收到 reset 自動重畫
     server = ChartServer(source, host=args.host, port=args.port, password=password or None, fallback_port=False,
-                         **_products(source, args.days))
+                         paper_path=_paper_path(source), **_products(source, args.days))
     server.start()
 
     def load() -> None:
