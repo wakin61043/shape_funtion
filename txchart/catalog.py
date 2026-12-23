@@ -1,7 +1,8 @@
 """商品清單與搜尋：富果行情 API 看得到的股票、ETF、指數、權證、期貨、選擇權。
 
 清單每天向富果下載一次（約十幾次盤中 API 查詢，與歷史行情的額度分開），存在 ~/.txchart/cache/catalog.json；
-其中一類下載失敗（例如方案沒有權限）時沿用上次的，不影響其他類。
+其中一類下載失敗（例如方案沒有權限）時沿用上次的，不影響其他類。富果有時會回傳成功但內容是空的，
+這也算沒下載完整：那一部分（例如上市股票）沿用上次的，稍後自動再試，不會拿空清單蓋掉好的。
 """
 
 from __future__ import annotations
@@ -23,8 +24,9 @@ from .sessions import TAIPEI, Session
 
 log = logging.getLogger(__name__)
 
-VERSION = 2  # 清單的抓法改變時加一，舊快取就會重新下載
+VERSION = 3  # 清單的抓法改變時加一，舊快取就會重新下載
 RETRY_SECONDS = 60  # 一份清單都還沒有時
+RETRY_EMPTY_SECONDS = 300  # 有哪一部分回傳空清單時
 RETRY_PARTIAL_SECONDS = 1800  # 只有部分類別失敗（多半是方案權限）時
 KIND_ORDER = {k: i for i, k in enumerate(KIND_LABELS)}
 # 常用俗名，富果的名稱裡沒有
@@ -85,27 +87,42 @@ def search_items(items: Iterable[Item], query: str, kind: str = "") -> list[Item
     return [by_id[k] for k in POPULAR if k in by_id]
 
 
+class Incomplete(Exception):
+    """富果回傳成功，但有幾部分是空的。rows 是有拿到的，missing 是空的那幾部分（備註欄的文字）。"""
+
+    def __init__(self, rows: list[list[str]], missing: list[str]):
+        super().__init__(f"富果回傳的{'、'.join(missing)}清單是空的")
+        self.rows, self.missing = rows, missing
+
+
 # ---- 富果回傳 → [id, symbol, name, kind, note, extra] -------------------------
 def _stocks(gw) -> list[list[str]]:
-    rows = []
+    rows, missing = [], []
     # 上櫃、興櫃一定要連 exchange 一起給，只給 market 會回傳空清單
     for label, where in (("上市", {"market": "TSE"}), ("創新板", {"market": "TIB"}),
                          ("上櫃", {"market": "OTC", "exchange": "TPEx"}), ("興櫃", {"market": "ESB", "exchange": "TPEx"})):
         items = gw.stock_tickers("EQUITY", **where)
         if not items:
-            log.warning("商品清單：富果沒有回傳任何%s股票", label)
+            missing.append(label)
         for it in items:
             sym = it.get("symbol", "")
             rows.append([f"S:{sym}", sym, it.get("name", ""), "etf" if sym.startswith("00") else "stock", label, ""])
+    if missing:
+        raise Incomplete(rows, missing)
     return rows
 
 
 def _by_exchange(gw, type_: str, prefix: str, kind: str) -> list[list[str]]:
-    rows = []
+    rows, missing = [], []
     for exchange, label in (("TWSE", "上市"), ("TPEx", "上櫃")):
-        for it in gw.stock_tickers(type_, exchange=exchange):
+        items = gw.stock_tickers(type_, exchange=exchange)
+        if not items:
+            missing.append(label)
+        for it in items:
             sym = it.get("symbol", "")
             rows.append([f"{prefix}:{sym}", sym, it.get("name", ""), kind, label, ""])
+    if missing:
+        raise Incomplete(rows, missing)
     return rows
 
 
@@ -168,6 +185,7 @@ class Catalog:
         self._loading = False
         self._next_try = 0.0
         self.failed: list[str] = []
+        self._empty = False  # 上次下載有哪一部分是空的
         self._read()
 
     # ---- 下載與快取 ---------------------------------------------------------
@@ -193,11 +211,20 @@ class Catalog:
         """重新下載全部清單（同步）。"""
         groups = dict(self._groups)
         failed = []
+        self._empty = False
         for key, load in GROUPS.items():
             try:
                 rows = load(self.gw)
-                if rows:
-                    groups[key] = rows
+                if not rows:
+                    raise Incomplete([], [KIND_LABELS[key]])
+                groups[key] = rows
+            except Incomplete as exc:
+                # 空的部分沿用上次的（[4] 是備註：上市、上櫃…）；整類都空就不動
+                if exc.rows:
+                    groups[key] = exc.rows + [r for r in groups.get(key, []) if r[4] in exc.missing]
+                log.warning("商品清單（%s）不完整：%s，先沿用上次的", key, exc)
+                failed.append(key)
+                self._empty = True
             except Exception as exc:  # noqa: BLE001
                 log.warning("商品清單（%s）下載失敗：%s", key, exc)
                 failed.append(key)
@@ -231,7 +258,8 @@ class Catalog:
             finally:
                 with self._lock:
                     self._loading = False
-                    self._next_try = time.monotonic() + (RETRY_PARTIAL_SECONDS if self._items else RETRY_SECONDS)
+                    wait = RETRY_SECONDS if not self._items else RETRY_EMPTY_SECONDS if self._empty else RETRY_PARTIAL_SECONDS
+                    self._next_try = time.monotonic() + wait
 
         threading.Thread(target=run, name="catalog", daemon=True).start()
 

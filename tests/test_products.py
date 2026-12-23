@@ -389,10 +389,11 @@ class ListGw:
             raise Err(403)
         if type_ == "EQUITY":
             return {"TSE": [{"symbol": "2330", "name": "台積電"}, {"symbol": "0050", "name": "元大台灣50"}],
+                    "TIB": [{"symbol": "8487", "name": "愛爾達-創"}],
                     "OTC": [{"symbol": "6488", "name": "環球晶"}] if kw.get("exchange") == "TPEx" else [],
                     "ESB": [{"symbol": "7777", "name": "興櫃公司"}] if kw.get("exchange") == "TPEx" else []}.get(kw["market"], [])
         if kw["exchange"] != "TWSE":
-            return []
+            return [{"symbol": "IX0043", "name": "櫃買指數"}] if type_ == "INDEX" else [{"symbol": "700001", "name": "環球晶示範購01"}]
         return [{"symbol": "IX0001", "name": "發行量加權股價指數"}] if type_ == "INDEX" else [{"symbol": "030001", "name": "台積電凱基61購01"}]
 
     def products(self, type_):
@@ -431,6 +432,28 @@ def test_catalog_search(tmp_path):
     assert again.search("TXO")["total"] == 2
     again.refresh()
     assert again.search("TXO")["total"] == 2 and again.search("")["failed"] == ["選擇權"]
+
+
+@pytest.mark.parametrize("empty", [("TSE", "OTC", "ESB"), ("OTC",), ("TSE", "TIB", "OTC", "ESB")])
+def test_catalog_keeps_previous_list_when_fugle_returns_empty(tmp_path, empty):
+    """富果回傳成功但是空的：不能蓋掉原本的上市櫃清單，也不能當作今天已經更新完。"""
+    path = tmp_path / "c.json"
+    Catalog(ListGw(), path=path).refresh()
+
+    class Empty(ListGw):
+        def stock_tickers(self, type_, **kw):
+            return [] if kw.get("market") in empty else super().stock_tickers(type_, **kw)
+
+    cat = Catalog(Empty(), path=path)
+    n = len(cat)
+    cat._day = "2026-12-01"
+    cat.refresh()
+    assert len(cat) == n and cat.failed == ["stock"] and cat._empty
+    assert [x["id"] for x in cat.search("2330", "stock")["items"]] == ["S:2330"] and cat._items["S:6488"].note == "上櫃"
+    assert cat._day == "2026-12-01"  # 還要再試
+    cat.gw = ListGw()
+    cat.refresh()
+    assert cat.failed == [] and cat._day == Catalog._today() and len(cat) == n
 
 
 # ---- 設定 --------------------------------------------------------------------
