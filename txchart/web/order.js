@@ -1,4 +1,4 @@
-/* 下單匣：選做多／做空、輸入價格與張數，顯示總金額、2% 停利價、1% 停損價（計算在程式端 /api/order/quote）。不會下單。 */
+/* 下單匣：分成「台指期模擬」（paper.js）與「00631L 試算」兩頁。這裡管開關、分頁，以及 00631L 試算：選做多／做空、輸入價格與張數，顯示總金額、2% 停利價、1% 停損價（計算在程式端 /api/order/quote）。不會下單。 */
 (() => {
   const $ = (id) => document.getElementById(id);
   const fmt = (n) => Math.round(n).toLocaleString('en-US');
@@ -9,8 +9,16 @@
     box.hidden = !open;
     openBtn.setAttribute('aria-expanded', String(open));
     $('chart-wrap').classList.toggle('with-order', open);
-    if (open) $('ob-price').focus();
+    if (open && !$('ob-calc').hidden) $('ob-price').focus();
   }
+  const tabs = { paper: $('ob-tab-paper'), calc: $('ob-tab-calc') };
+  function showTab(name) {
+    for (const [key, btn] of Object.entries(tabs)) {
+      btn.setAttribute('aria-selected', String(key === name));
+      $('ob-' + key).hidden = key !== name;
+    }
+  }
+  Object.entries(tabs).forEach(([key, btn]) => btn.addEventListener('click', () => showTab(key)));
   openBtn.addEventListener('click', () => setOpen(box.hidden));
   $('ob-close').addEventListener('click', () => setOpen(false));
   $('gear').addEventListener('click', () => { if (!box.hidden) setOpen(false); });

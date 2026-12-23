@@ -7,8 +7,10 @@
 from __future__ import annotations
 
 import threading
+import time
 from collections import deque
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
@@ -44,11 +46,22 @@ def _levels(raw: Any) -> list[list[float]]:
     return out[:5]
 
 
+@dataclass(frozen=True, slots=True)
+class Quote:
+    """最新一筆可成交的五檔，給模擬下單撮合。"""
+
+    time: datetime
+    bids: list[list[float]]
+    asks: list[list[float]]
+    received: float  # 收到時的 time.monotonic()，判斷是不是太舊
+
+
 class MarketTape:
     def __init__(self, max_trades: int = MAX_TRADES, schedule: Schedule = TX_SCHEDULE):
         self.schedule = schedule
         self._lock = threading.Lock()
         self._book: dict[str, Any] | None = None
+        self._quote: Quote | None = None
         self._trades: deque[dict[str, Any]] = deque(maxlen=max_trades)
         self._seen: deque[tuple] = deque(maxlen=max_trades * 2)
         self._listeners: list[Listener] = []
@@ -65,6 +78,7 @@ class MarketTape:
         book = {"t": _hms(ts), "bids": _levels(bids), "asks": _levels(asks), "trial": bool(trial)}
         with self._lock:
             self._book = book
+            self._quote = None if trial else Quote(ts, book["bids"], book["asks"], time.monotonic())
         self._emit("book", book)
 
     def _make(self, ts, price, size, bid, ask, serial, night) -> tuple[tuple | None, dict]:
@@ -105,6 +119,11 @@ class MarketTape:
         return n
 
     # ---- 讀取 ---------------------------------------------------------------
+    def quote(self) -> Quote | None:
+        """最新五檔；還沒收到或正在試撮時為 None。"""
+        with self._lock:
+            return self._quote
+
     def snapshot(self, limit: int = 100) -> dict[str, Any]:
         with self._lock:
             trades = list(self._trades)[-limit:]
