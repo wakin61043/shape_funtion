@@ -445,6 +445,7 @@ def test_catalog_keeps_previous_list_when_fugle_returns_empty(tmp_path, empty):
             return [] if kw.get("market") in empty else super().stock_tickers(type_, **kw)
 
     cat = Catalog(Empty(), path=path)
+    cat._loading = True  # 搜尋時不要另外開背景下載
     n = len(cat)
     cat._day = "2026-12-01"
     cat.refresh()
@@ -454,6 +455,37 @@ def test_catalog_keeps_previous_list_when_fugle_returns_empty(tmp_path, empty):
     cat.gw = ListGw()
     cat.refresh()
     assert cat.failed == [] and cat._day == Catalog._today() and len(cat) == n
+
+
+def test_catalog_early_morning(tmp_path, monkeypatch):
+    """清晨富果的股票清單幾乎是空的（興櫃只有 1 筆）：08:30 前沿用昨天的；真的下載到了也不能蓋掉。"""
+    import txchart.catalog as catalog
+
+    clock = [tp("2026-12-23 22:30")]
+    monkeypatch.setattr(catalog, "datetime", type("D", (datetime,), {"now": classmethod(lambda cls, tz=None: clock[0])}))
+    path = tmp_path / "c.json"
+
+    class Gw(ListGw):
+        def stock_tickers(self, type_, **kw):
+            rows = super().stock_tickers(type_, **kw)
+            return [{"symbol": str(7000 + i), "name": f"興櫃{i}"} for i in range(self.n)] if kw.get("market") == "ESB" else rows
+
+    gw = Gw()
+    gw.n = 10
+    cat = Catalog(gw, path=path)
+    cat._loading = True  # 搜尋時不要另外開背景下載
+    cat.refresh()
+    assert cat._day == "2026-12-23"
+    clock[0] = tp("2026-12-24 06:54")
+    assert Catalog(gw, path=path)._day == Catalog._today()  # 不必下載
+    clock[0] = tp("2026-12-24 08:31")
+    assert cat._day != Catalog._today()
+    gw.n = 1
+    cat.refresh()
+    assert cat.search("興櫃", "stock")["total"] == 10 and cat.failed == ["stock"] and cat._day == "2026-12-23"
+    gw.n = 9  # 正常增減照樣更新
+    cat.refresh()
+    assert cat.search("興櫃", "stock")["total"] == 9 and cat._day == "2026-12-24"
 
 
 # ---- 設定 --------------------------------------------------------------------

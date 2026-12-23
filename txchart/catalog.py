@@ -1,8 +1,10 @@
 """商品清單與搜尋：富果行情 API 看得到的股票、ETF、指數、權證、期貨、選擇權。
 
 清單每天向富果下載一次（約十幾次盤中 API 查詢，與歷史行情的額度分開），存在 ~/.txchart/cache/catalog.json；
-其中一類下載失敗（例如方案沒有權限）時沿用上次的，不影響其他類。富果有時會回傳成功但內容是空的，
-這也算沒下載完整：那一部分（例如上市股票）沿用上次的，稍後自動再試，不會拿空清單蓋掉好的。
+其中一類下載失敗（例如方案沒有權限）時沿用上次的，不影響其他類。
+富果清晨會先清空當天的股票清單（2026-12-24 06:59 實測：上市、上櫃 0 筆、興櫃 1 筆，而且回傳的是成功），所以：
+- 每天 08:30 才換新清單，在那之前沿用前一天的；
+- 某一部分（例如上市股票）是空的或突然少一半以上，就算沒下載完整：沿用上次的，稍後自動再試。
 """
 
 from __future__ import annotations
@@ -13,8 +15,9 @@ import re
 import threading
 import time
 import unicodedata
+from collections import Counter
 from collections.abc import Iterable
-from datetime import date, datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from .config import user_dir
@@ -25,6 +28,7 @@ from .sessions import TAIPEI, Session
 log = logging.getLogger(__name__)
 
 VERSION = 3  # 清單的抓法改變時加一，舊快取就會重新下載
+READY_AT = timedelta(hours=8, minutes=30)  # 每天這個時間起才下載當天的清單
 RETRY_SECONDS = 60  # 一份清單都還沒有時
 RETRY_EMPTY_SECONDS = 300  # 有哪一部分回傳空清單時
 RETRY_PARTIAL_SECONDS = 1800  # 只有部分類別失敗（多半是方案權限）時
@@ -88,10 +92,10 @@ def search_items(items: Iterable[Item], query: str, kind: str = "") -> list[Item
 
 
 class Incomplete(Exception):
-    """富果回傳成功，但有幾部分是空的。rows 是有拿到的，missing 是空的那幾部分（備註欄的文字）。"""
+    """富果回傳成功，但有幾部分是空的或明顯不足。rows 是可用的，missing 是不足的那幾部分（備註欄的文字）。"""
 
     def __init__(self, rows: list[list[str]], missing: list[str]):
-        super().__init__(f"富果回傳的{'、'.join(missing)}清單是空的")
+        super().__init__(f"富果回傳的{'、'.join(missing)}清單是空的或不完整")
         self.rows, self.missing = rows, missing
 
 
@@ -171,6 +175,17 @@ GROUPS = {
     "future": lambda gw: _derivatives(gw, "FUTURE"),
     "option": lambda gw: _derivatives(gw, "OPTION"),
 }
+BY_MARKET = ("stock", "index", "warrant")  # 備註欄是市場別（上市、上櫃…）的種類
+
+
+def _check_shrunk(rows: list[list[str]], old: list[list[str]], missing: list[str]) -> None:
+    """某個市場比上次少一半以上，不會是正常下市：當作沒下載完整。"""
+    now, before = Counter(r[4] for r in rows), Counter(r[4] for r in old)
+    short = [label for label, n in before.items() if now[label] * 2 < n]
+    if missing := list(dict.fromkeys((*missing, *short))):
+        raise Incomplete([r for r in rows if r[4] not in short], missing)
+
+
 _SAFE_ID = re.compile(r"^[FCOSIW]:[A-Z0-9]{2,12}$")
 
 
@@ -214,13 +229,18 @@ class Catalog:
         self._empty = False
         for key, load in GROUPS.items():
             try:
-                rows = load(self.gw)
-                if not rows:
+                missing: list[str] = []
+                try:
+                    rows = load(self.gw)
+                except Incomplete as exc:
+                    rows, missing = exc.rows, exc.missing
+                if key in BY_MARKET:
+                    _check_shrunk(rows, groups.get(key, []), missing)
+                elif not rows:
                     raise Incomplete([], [KIND_LABELS[key]])
                 groups[key] = rows
             except Incomplete as exc:
-                # 空的部分沿用上次的（[4] 是備註：上市、上櫃…）；整類都空就不動
-                if exc.rows:
+                if key in BY_MARKET:  # 不足的市場沿用上次的，其他的照樣更新
                     groups[key] = exc.rows + [r for r in groups.get(key, []) if r[4] in exc.missing]
                 log.warning("商品清單（%s）不完整：%s，先沿用上次的", key, exc)
                 failed.append(key)
@@ -243,7 +263,8 @@ class Catalog:
 
     @staticmethod
     def _today() -> str:
-        return date.isoformat(datetime.now(TAIPEI).date())
+        """清單的日期：08:30 換日。"""
+        return (datetime.now(TAIPEI) - READY_AT).date().isoformat()
 
     def ensure(self) -> None:
         """清單不是今天的就在背景更新；失敗過的話隔一段時間才再試。"""
