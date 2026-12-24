@@ -87,8 +87,10 @@
       say(d.loading ? '第一次使用，正在下載商品清單…' : '商品清單下載失敗，稍後會再試', !d.loading);
       timer = setTimeout(search, d.loading ? 1500 : 15000);
     } else if (!items.length) {
-      const lost = d.failed.includes(KINDS.find((k) => k[0] === kind)[1]);
-      say(lost ? '這類商品的清單下載失敗，可能是富果方案沒有權限' : '找不到符合的商品');
+      const lost = kind ? d.failed.filter((f) => f === KINDS.find((k) => k[0] === (kind === 'etf' ? 'stock' : kind))[1]) : d.failed;
+      say(lost.length ? `找不到。${lost.join('、')}清單沒有下載完整（富果暫時沒有資料，或方案沒有權限），稍後會自動再試`
+        : d.loading ? '找不到，商品清單正在更新，請稍候' : '找不到符合的商品');
+      if (d.loading) timer = setTimeout(search, 3000);
     } else say(d.total > d.items.length ? `共 ${d.total.toLocaleString('en-US')} 項，顯示前 ${d.items.length} 項，可以再多打幾個字` : kind === 'warrant' ? '權證沒有歷史 K 線，只有當天走勢' : '');
   }
 
