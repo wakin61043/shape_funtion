@@ -260,6 +260,25 @@ test('到期結算與自動轉倉', () => {
   assert.equal(b.s.balance, 1000000); // 轉倉價差不算損益
 });
 
+test('結算日 13:30 的收盤那根仍是舊合約，夜盤才轉倉', () => {
+  // 富果有些結算日（如 2025-09-17）把收盤成交另列一根 13:30
+  const m = market([...flat('2026-12-16 13:28', 3), ...flat('2026-12-16 15:00', 2, 20080)]);
+  assert.deepEqual([...m.settle.keys()], [3]);
+  const go = (cfg, wait) => {
+    const e = new T.Engine(m, { ...FREE, ...cfg }, at('2026-12-16 13:28'));
+    run(e, wait);
+    e.broker.place({ side: BUY, type: 'market', qty: 1 });
+    run(e, 13 - wait);
+    return e.broker;
+  };
+  let b = go({ autoRoll: true }, 0);
+  assert.equal(b.s.positions.TX.avg, 20080);
+  assert.equal(b.s.balance, 1000000);
+  b = go({}, 9); // 在 13:30 那根建倉，也要到期結算
+  assert.deepEqual(b.s.positions, {});
+  assert.equal(b.s.trades[0].exit, 20000);
+});
+
 test('存檔後接續，結果與一路跑完相同', () => {
   const rows = [];
   let p = 20000;

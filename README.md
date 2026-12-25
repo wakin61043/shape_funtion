@@ -348,7 +348,7 @@ API 為 `GET /api/order/quote?price=30&lots=5&side=long`（做空 `side=short`�
 Releases 的 latest 下載 `TXReplay.exe` 雙擊即可（與看盤程式共用富果金鑰）；從原始碼執行：
 
 ```bash
-python -m txreplay            # 開啟模擬交易；第一次會下載近三年 1 分 K，約需幾分鐘
+python -m txreplay            # 開啟模擬交易；第一次會下載近三年 1 分 K，約需 1～2 分鐘
 python -m txreplay --demo     # 用隨機資料預覽，不需要金鑰
 python -m txreplay --check    # 只下載並檢查資料，列出各月份根數
 ```

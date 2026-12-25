@@ -20,7 +20,7 @@ const TXCORE = (() => {
   const TYPES = { market: '市價', limit: '限價', stop: '觸價' };
   const DAY = 1440;
   const DAY_OPEN = 525, DAY_CLOSE = 825, NIGHT_OPEN = 900, NIGHT_CLOSE = 300; // 08:45、13:45、15:00、05:00
-  const SETTLE = 810; // 結算日 13:30
+  const SETTLE = 811; // 結算日 13:30 收盤；收盤那筆有時另成 13:30 的一根，仍是舊合約，所以從 13:31 起找
   const DAY_LEN = 300, NIGHT_LEN = 840;
   const STEPS = 4, STEP_SEC = [0, 20, 40, 59];
   const MAX_QTY = 100, MAX_WORKING = 50;
