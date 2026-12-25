@@ -87,6 +87,38 @@ def test_download_failure_uses_cache_and_stops_retrying(tmp_path):
     assert len([c for c in gw.calls if c[0] in (1, 5)]) == 2  # 每個週期失敗一次就不再硬抓
 
 
+def test_bundled_data_round_trip(tmp_path):
+    t = datetime(2026, 12, 1, 8, 45, tzinfo=TAIPEI)
+    data = Dataset([Bar(t + timedelta(minutes=i), 10, 10 + i, 10, 10, 13) for i in range(5)], date(2026, 12, 1), missing=["2026-11"])
+    data.save(tmp_path / "x" / "data.xz")
+    back = Dataset.load(tmp_path / "x" / "data.xz")
+    assert (back.count, back.info, back.minutes) == (5, data.info, data.minutes)
+
+
+def test_bundled_version_needs_no_key(tmp_path, monkeypatch):
+    from txreplay import cli
+
+    path = tmp_path / "data.xz"
+    Dataset([Bar(datetime(2026, 12, 1, 8, 45, tzinfo=TAIPEI), 1, 2, 0, 1, 3)], date(2026, 12, 1)).save(path)
+    made = {}
+
+    class Stop(Exception):
+        pass
+
+    def server(loader, saves, port):
+        loader.run()
+        made.update(status=loader.status(), saves=saves.path)
+        raise Stop
+
+    monkeypatch.setattr(cli, "BUNDLE", path)
+    monkeypatch.setattr(cli, "_gateway", lambda demo: pytest.fail("內建資料版不該需要金鑰"))
+    monkeypatch.setattr(cli, "ReplayServer", server)
+    with pytest.raises(Stop):
+        cli.main(["--no-window"])
+    assert made["status"]["state"] == "ready"
+    assert made["saves"] is not None  # 模擬紀錄照樣存檔
+
+
 def test_loader_reports_errors():
     loader = Loader(lambda progress: Dataset([], date(2026, 1, 1)))
     loader.run()
@@ -130,7 +162,7 @@ def call(srv, method, path, body=None, headers=None):
 
 def test_server(server):
     assert call(server, "GET", "/api/minutes")[0] == 409  # 還在載入
-    for path in ("/", "/core.js", "/style.css", "/shared/theme.css", "/shared/trend-calc.js", "/shared/lightweight-charts.js"):
+    for path in ("/", "/core.js", "/style.css", "/shared/theme.css", "/shared/trend-calc.js", "/shared/draw.js", "/shared/draw.css", "/shared/lightweight-charts.js"):
         assert call(server, "GET", path)[0] == 200, path
     assert json.loads(call(server, "GET", "/healthz")[1]) == {"app": "txreplay"}
     js = {"Content-Type": "application/json"}

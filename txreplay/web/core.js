@@ -183,6 +183,22 @@ const TXCORE = (() => {
       return this.advance(i, k);
     }
     get hasOlder() { return this.first > 0; }
+    // 比已載入更早的時間（分鐘數）落在哪根 K：[相對第一根的根數（負的）, 那根的時間]，早於全部資料回傳 null
+    locate(minutes) {
+      const out = minutes.map(() => null), order = minutes.map((_, i) => i).sort((a, b) => minutes[b] - minutes[a]);
+      let j = this.first - 1, at = 0, key = null;
+      const back = () => { // 往前一根 K
+        while (j >= 0) { const k = this.key(j--); if (k !== null && k !== key) { key = k; at--; return true; } }
+        return false;
+      };
+      let more = back();
+      for (const i of order) {
+        while (more && key > minutes[i]) more = back();
+        if (!more) break;
+        out[i] = [at, key];
+      }
+      return out;
+    }
     _history() { // 1 分 K 開始以前的日 K
       const firstDay = this.mkt.n ? this.mkt.sessions[0].day : Infinity;
       const map = new Map();
