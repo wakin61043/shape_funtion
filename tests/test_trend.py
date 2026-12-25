@@ -1,4 +1,4 @@
-"""Supertrend／McGinley Dynamic：設定驗證，以及用 node 執行 txchart/web/trend.js 的計算（沒有 node 就略過）。"""
+"""Supertrend／McGinley Dynamic：設定驗證，以及用 node 執行 txchart/web/trend-calc.js 的計算（沒有 node 就略過）。"""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import pytest
 from txchart.settings import (MCGINLEY_DEFAULTS, SUPERTREND_DEFAULTS, SettingsStore, normalize,
                               normalize_mcginley, normalize_supertrend)
 
-TREND_JS = Path(__file__).resolve().parent.parent / "txchart" / "web" / "trend.js"
+TREND_JS = Path(__file__).resolve().parent.parent / "txchart" / "web" / "trend-calc.js"
 
 
 def test_normalize_supertrend_and_mcginley():

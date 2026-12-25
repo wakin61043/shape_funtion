@@ -45,6 +45,11 @@ def _months(start: date, end: date):
         month = nxt
 
 
+def months_between(start: date, end: date) -> list[date]:
+    """涵蓋 start～end 的每個月份（當月 1 日）。"""
+    return [month for month, _ in _months(start, end)]
+
+
 def _read_month(path: Path) -> list[Bar] | None:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
@@ -88,6 +93,30 @@ def fetch_range(gw, start: date, end: date, tf: int | str, pause: float = PAUSE,
     return bars
 
 
+def _is_final(month: date, today: date) -> bool:
+    nxt = (month + timedelta(days=32)).replace(day=1)
+    return today >= nxt + timedelta(days=FINAL_AFTER_DAYS)
+
+
+def cached_month(month: date, tf: int | str, directory: Path | None, today: date) -> list[Bar] | None:
+    """已定案月份的快取；沒有快取或月份還沒定案回傳 None。"""
+    return _read_month(month_cache_path(directory, tf, month)) if directory and _is_final(month, today) else None
+
+
+def load_month(gw, month: date, tf: int | str = BASE_TF, directory: Path | None = None, today: date | None = None,
+               pause: float = PAUSE, sleep=_time.sleep, waits: tuple[float, ...] = RETRY_WAITS) -> list[Bar]:
+    """一個月的日盤＋夜盤 K：已定案的月份讀快取，否則下載（定案的存快取）。下載失敗丟出例外、不存快取。"""
+    today = today or datetime.now(TAIPEI).date()
+    bars = cached_month(month, tf, directory, today)
+    if bars is None:
+        last = (month + timedelta(days=32)).replace(day=1) - timedelta(days=1)
+        bars = fetch_range(gw, month, last, tf, pause=pause, waits=waits, sleep=sleep)
+        if directory and _is_final(month, today):
+            _write_month(month_cache_path(directory, tf, month), bars)
+        log.info("下載 %s 分 K %s：%d 根", tf, f"{month:%Y-%m}", len(bars))
+    return bars
+
+
 def load_bars(
     gw,
     start: date,
@@ -106,25 +135,20 @@ def load_bars(
     """
     today = today or datetime.now(TAIPEI).date()
     merged: dict[datetime, Bar] = {}
-    months = list(_months(start, end))
+    months = months_between(start, end)
     failed = 0
-    for i, (month, nxt) in enumerate(months, 1):
-        path = month_cache_path(directory, tf, month) if directory else None
-        final = today >= nxt + timedelta(days=FINAL_AFTER_DAYS)
-        bars = _read_month(path) if path and final else None
+    for i, month in enumerate(months, 1):
+        bars = cached_month(month, tf, directory, today)
         if bars is None:
             if failed:
                 failed += 1
                 continue
             try:
-                bars = fetch_range(gw, month, nxt - timedelta(days=1), tf, pause=pause, sleep=sleep)
+                bars = load_month(gw, month, tf, directory, today, pause=pause, sleep=sleep)
             except Exception:  # noqa: BLE001
                 log.exception("歷史 %s 分 K %s 下載失敗，下次啟動再補", tf, f"{month:%Y-%m}")
                 failed += 1
                 continue
-            if path and final:
-                _write_month(path, bars)
-            log.info("下載 %s 分 K %s：%d 根", tf, f"{month:%Y-%m}", len(bars))
         if progress:
             progress(i, len(months), month, len(bars))
         for b in bars:

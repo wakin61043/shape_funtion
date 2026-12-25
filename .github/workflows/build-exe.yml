@@ -29,7 +29,10 @@ jobs:
         run: python -m pytest -q
 
       - name: Build exe
-        run: pyinstaller --noconfirm packaging/txchart.spec
+        run: |
+          pyinstaller --noconfirm packaging/txchart.spec
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pyinstaller --noconfirm packaging/txreplay.spec
 
       - name: Smoke test exe (demo mode)
         shell: pwsh
@@ -43,10 +46,29 @@ jobs:
           Get-Process TXChart -ErrorAction SilentlyContinue | Stop-Process -Force
           if (-not $ok) { Write-Error 'exe 沒有正常啟動'; exit 1 }
 
+      - name: Smoke test replay exe (demo mode)
+        shell: pwsh
+        run: |
+          $p = Start-Process dist\TXReplay.exe -ArgumentList '--demo','--no-window','--port','8798' -PassThru
+          $ok = $false
+          for ($i = 0; $i -lt 30 -and -not $ok; $i++) {
+            Start-Sleep 2
+            try {
+              $ready = (Invoke-WebRequest http://127.0.0.1:8798/api/status -UseBasicParsing).Content -match 'ready'
+              $page = (Invoke-WebRequest http://127.0.0.1:8798/ -UseBasicParsing).Content -match 'core.js'
+              $shared = (Invoke-WebRequest http://127.0.0.1:8798/shared/trend-calc.js -UseBasicParsing).StatusCode -eq 200
+              $ok = $ready -and $page -and $shared
+            } catch {}
+          }
+          Get-Process TXReplay -ErrorAction SilentlyContinue | Stop-Process -Force
+          if (-not $ok) { Write-Error '歷史模擬交易 exe 沒有正常啟動'; exit 1 }
+
       - uses: actions/upload-artifact@v4
         with:
           name: TXChart-exe
-          path: dist/TXChart.exe
+          path: |
+            dist/TXChart.exe
+            dist/TXReplay.exe
 
       - name: Publish release "latest"
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
@@ -55,7 +77,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest dist/TXChart.exe \
+          gh release create latest dist/TXChart.exe dist/TXReplay.exe \
             --title "TXChart 最新版" \
-            --notes "main 分支 ${GITHUB_SHA::7} 自動打包。下載 TXChart.exe 放到桌面，雙擊即可開啟。" \
+            --notes "main 分支 ${GITHUB_SHA::7} 自動打包。TXChart.exe＝即時看盤，TXReplay.exe＝歷史模擬交易。下載放到桌面，雙擊即可開啟。" \
             --latest

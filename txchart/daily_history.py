@@ -48,6 +48,12 @@ def _read_cache(path: Path) -> dict[Session, dict[date, Bar]]:
     return out
 
 
+def cached_daily_history(path: Path | None = None) -> tuple[dict, dict]:
+    """只讀快取、不連網的日 K（日盤, 夜盤）。"""
+    data = _read_cache(path or cache_path())
+    return data[Session.DAY], data[Session.NIGHT]
+
+
 def _write_cache(path: Path, data: dict[Session, dict[date, Bar]]) -> None:
     raw = {
         sess.value: {d.isoformat(): [b.open, b.high, b.low, b.close, b.volume] for d, b in sorted(bars.items())}

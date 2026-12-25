@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/shared/icon.png">
+<title>台指期歷史模擬交易</title>
+<link rel="stylesheet" href="/shared/theme.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="bar">
+  <div class="quote"><strong>台指期 <small>歷史模擬</small></strong><span id="last" class="last">—</span><span id="chg"></span></div>
+  <nav id="tfs" class="seg" aria-label="K 線週期">
+    <button type="button" data-tf="1">1分</button><button type="button" data-tf="5">5分</button><button type="button" data-tf="10">10分</button><button type="button" data-tf="60">60分</button><button type="button" data-tf="D">日K</button>
+  </nav>
+  <div id="ind-chips" class="chips" role="group" aria-label="顯示哪些均線與指標"></div>
+  <div class="menu">
+    <button id="open-ind" class="btn" type="button" title="均線、Supertrend、McGinley 的參數與顏色、畫面配色">指標</button>
+    <button id="open-cfg" class="btn" type="button" title="手續費、期交稅、滑價、保證金">帳戶</button>
+    <button id="open-new" class="btn" type="button" title="開始新的模擬，或接續之前的">換一場</button>
+  </div>
+</header>
+<section class="acct" aria-label="帳戶">
+  <div><span>權益數</span><b id="a-equity">—</b></div>
+  <div><span>今日損益</span><b id="a-today">—</b></div>
+  <div><span>未平倉損益</span><b id="a-float">—</b></div>
+  <div><span>可用保證金</span><b id="a-avail">—</b></div>
+  <div><span>原始／維持保證金</span><b id="a-margin">—</b></div>
+  <div><span>風險指標</span><b id="a-risk">—</b></div>
+  <div><span>累計報酬</span><b id="a-roi">—</b></div>
+</section>
+<main>
+  <section class="left">
+    <div id="chart-wrap"><div id="chart"></div><div id="legend"></div><div id="toasts" role="status"></div></div>
+    <div class="play" role="toolbar" aria-label="播放控制">
+      <button id="play" class="btn primary" type="button" title="空白鍵">▶ 播放</button>
+      <button id="next-bar" class="btn" type="button" title="走到這根 K 收完（→）">下一根 K</button>
+      <button id="next-sess" class="btn" type="button" title="快轉到下一盤開盤">下一盤</button>
+      <label class="speed">速度<input id="speed" type="range" min="0" step="1" aria-label="播放速度"><output id="speed-text"></output></label>
+      <span class="clock"><b id="clock">—</b><small id="sess"></small></span>
+      <label class="goto">快轉到<input id="goto" type="datetime-local"></label><button id="goto-btn" class="btn" type="button">前往</button>
+      <label class="tick"><input id="pause-fill" type="checkbox">成交時暫停</label>
+      <label class="tick"><input id="pause-open" type="checkbox">開盤時暫停</label>
+      <div class="track" aria-hidden="true"><i id="track"></i></div>
+    </div>
+    <div id="split" class="split" role="separator" aria-orientation="horizontal" aria-label="調整下方表格高度"></div>
+    <section class="desk">
+      <nav id="tabs" class="tabs" role="tablist">
+        <button type="button" role="tab" data-tab="pos">未平倉</button><button type="button" role="tab" data-tab="orders">委託</button><button type="button" role="tab" data-tab="fills">成交</button><button type="button" role="tab" data-tab="trades">平倉損益</button><button type="button" role="tab" data-tab="days">每日帳務</button><button type="button" role="tab" data-tab="stats">績效</button>
+        <button id="csv" class="btn small" type="button">匯出 CSV</button>
+      </nav>
+      <div id="desk" class="desk-body" role="tabpanel"></div>
+    </section>
+  </section>
+  <aside class="trade" aria-label="下單">
+    <div class="seg wide" id="product" role="group" aria-label="商品"></div>
+    <div id="mini" class="mini"></div>
+    <div class="qty"><span>口數</span><button type="button" data-step="-1" aria-label="減一口">−</button><input id="qty" type="number" min="1" max="100" step="1" value="1" aria-label="口數"><button type="button" data-step="1" aria-label="加一口">＋</button>
+      <span class="quick"><button type="button" data-qty="1">1</button><button type="button" data-qty="2">2</button><button type="button" data-qty="5">5</button><button type="button" data-qty="10">10</button></span></div>
+    <div class="attach" title="新倉成交後自動掛上，空白＝不設">
+      <label>停利點<input id="tp" type="number" min="1" step="1" placeholder="不設"></label>
+      <label>停損點<input id="sl" type="number" min="1" step="1" placeholder="不設"></label>
+      <label>移動停損<input id="trail" type="number" min="1" step="1" placeholder="不設"></label>
+    </div>
+    <nav id="mode" class="tabs" role="tablist"><button type="button" role="tab" data-mode="flash">閃電下單</button><button type="button" role="tab" data-mode="ticket">一般下單</button></nav>
+    <section id="flash">
+      <div class="go"><button class="buy" type="button" data-market="1">市價買</button><button class="sell" type="button" data-market="-1">市價賣</button></div>
+      <div class="ladder-tools"><label>每格<select id="step"><option>1</option><option>2</option><option>5</option><option>10</option><option>20</option><option>50</option></select>點</label><button id="center" class="btn small" type="button">置中</button><button id="cancel-all" class="btn small" type="button">全部刪單</button></div>
+      <div class="ladder-head"><span>觸價買</span><span>買進</span><span>價格</span><span>賣出</span><span>觸價賣</span></div>
+      <div id="ladder" class="ladder"></div>
+      <p class="hint">點「買進／賣出」掛限價，點「觸價」掛突破單，點已掛的口數刪單。歷史資料沒有五檔，不顯示掛量。</p>
+    </section>
+    <section id="ticket" hidden>
+      <div class="row"><span>委託種類</span><div class="seg wide" id="type"></div></div>
+      <div class="row" id="price-row"><span>價格</span><div class="priceline"><button type="button" data-tick="-1" aria-label="減一點">−</button><input id="price" type="number" min="1" step="1" aria-label="委託價格"><button type="button" data-tick="1" aria-label="加一點">＋</button><button id="use-last" class="btn small" type="button">現價</button></div></div>
+      <div class="row" id="tif-row"><span>條件</span><div class="seg wide" id="tif"></div></div>
+      <div class="row"><span>倉別</span><div class="seg wide" id="oc"></div></div>
+      <dl id="estimate" class="estimate"></dl>
+      <div class="go"><button class="buy" type="button" data-side="1">買進</button><button class="sell" type="button" data-side="-1">賣出</button></div>
+      <p class="hint" id="type-hint"></p>
+    </section>
+    <p id="msg" class="msg" role="alert"></p>
+  </aside>
+</main>
+
+<dialog id="dlg-new" class="dlg">
+  <form id="new-form" method="dialog">
+    <h2>開始新的模擬</h2>
+    <p id="data-note" class="note"></p>
+    <div class="grid">
+      <label>起始日期<span class="inline"><input id="n-start" type="date" required><button id="n-random" class="btn" type="button">隨機</button></span></label>
+      <label>初始資金（元）<input id="n-capital" type="number" min="1000" step="1" required></label>
+      <label>播放時段<select id="n-session"><option value="all">日盤＋夜盤</option><option value="day">只有日盤</option></select></label>
+      <label>名稱（可不填）<input id="n-name" type="text" maxlength="30"></label>
+    </div>
+    <div class="cfg" id="new-cfg"></div>
+    <label class="check"><input id="n-blind" type="checkbox">隱藏日期（只顯示第幾天與時間，避免靠記憶猜行情）</label>
+    <p id="new-msg" class="msg" role="alert"></p>
+    <div class="actions"><button id="n-cancel" class="btn" type="button">取消</button><button class="btn primary" type="submit">開始模擬</button></div>
+  </form>
+  <section id="saved"><h2>之前的模擬</h2><ul id="saved-list"></ul></section>
+</dialog>
+<dialog id="dlg-cfg" class="dlg">
+  <form id="cfg-form" method="dialog">
+    <h2>帳戶設定</h2>
+    <p class="note">套用到這場模擬之後的成交，已成交的不會重算。初始資金與播放時段要開新模擬才能改。</p>
+    <div class="cfg" id="edit-cfg"></div>
+    <p id="cfg-msg" class="msg" role="alert"></p>
+    <div class="actions"><button id="c-cancel" class="btn" type="button">取消</button><button class="btn primary" type="submit">套用</button></div>
+  </form>
+</dialog>
+<dialog id="dlg-ind" class="dlg">
+  <h2>指標設定</h2>
+  <div id="ind-form"></div>
+  <div class="actions"><button id="i-close" class="btn primary" type="button">完成</button></div>
+</dialog>
+<div id="loading" class="loading"><div><h1>台指期歷史模擬交易</h1><p id="load-text">連線中…</p><progress id="load-bar" max="1"></progress><p id="load-help" class="note"></p></div></div>
+
+<footer>歷史資料模擬，不會送出真實委託，過去走勢不代表未來。圖表元件：<a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts™</a></footer>
+<script src="/shared/lightweight-charts.js"></script>
+<script src="/shared/trend-calc.js"></script>
+<script src="core.js"></script>
+<script src="chart.js"></script>
+<script src="trade.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
