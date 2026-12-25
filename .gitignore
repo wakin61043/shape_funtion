@@ -8,3 +8,6 @@ venv/
 build/
 dist/
 cache/
+# 內建行情資料，不能公開
+txreplay/bundle/
+data.xz

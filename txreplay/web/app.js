@@ -417,7 +417,7 @@
       if (s.state === 'ready') break;
       if (s.state === 'error') { $('load-text').textContent = `載入失敗：${s.message}`; $('load-bar').hidden = true; return; }
       $('load-text').textContent = s.total ? `準備歷史資料 ${s.label}（${s.done}/${s.total}）` : '準備歷史資料…';
-      $('load-help').textContent = '第一次要向富果下載近三年的 1 分 K，約需幾分鐘；下載過的月份會留在電腦裡，之後很快。';
+      if (s.total) $('load-help').textContent = '第一次要向富果下載近三年的 1 分 K，約需幾分鐘；下載過的月份會留在電腦裡，之後很快。';
       if (s.total) { $('load-bar').max = s.total; $('load-bar').value = s.done; }
       await new Promise((r) => { setTimeout(r, 500); });
     }

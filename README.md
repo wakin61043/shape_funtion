@@ -353,6 +353,14 @@ python -m txreplay --demo     # 用隨機資料預覽，不需要金鑰
 python -m txreplay --check    # 只下載並檢查資料，列出各月份根數
 ```
 
+**內建資料版**：三年資料包在執行檔裡，不用金鑰、離線可用，資料停在打包那天。在自己電腦上打包（行情資料不能公開，不放 Releases）：
+
+```bat
+python -m txreplay --pack data.xz
+set TXREPLAY_BUNDLE=data.xz
+pyinstaller --noconfirm packaging/txreplay.spec
+```
+
 - **K 線**：1、5、10、60 分與日 K，全部由 1 分 K 隨播放進度合成，看不到還沒發生的價格。拿不到 1 分 K 的月份改用 5 分 K
 - **指標**：MA 5/10/20/60/120/240、Supertrend、McGinley Dynamic，各自開關，參數、顏色、粗細可調
 - **繪圖**：趨勢線、射線、延伸線、水平線、垂直線、平行通道、矩形、斐波那契回撤與延伸、文字，另有風報比（點進場、停損、停利，

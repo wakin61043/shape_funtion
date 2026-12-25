@@ -2,12 +2,15 @@
 
 - 1 分 K 分月向富果下載，已結束的月份存在 ~/.txchart/cache/TXF_1m_YYYY-MM.json，之後不再下載。
 - 某個月拿不到 1 分 K 時，改用看盤程式已經下載的 5 分 K（TXF_5m_…）；那段期間以 5 分鐘為最小單位播放。
+- 內建資料版（TXReplay-offline.exe）把整理好的資料包在程式裡，不需要金鑰與網路；用 --pack 產生，見 packaging/txreplay.spec。
 - 其他週期（5／10／60 分、日 K）都在瀏覽器由 1 分 K 逐步合成，畫面上不會出現「還沒發生」的價格。
 """
 
 from __future__ import annotations
 
+import json
 import logging
+import lzma
 import sys
 import threading
 from array import array
@@ -26,6 +29,7 @@ YEARS = 3
 WARMUP_DAYS = 45  # 起始日之前多載入的天數：60 分 K 的 240MA 約需 13 個交易日，連假也要夠
 FINE, COARSE = 1, 5
 EPOCH = datetime(1970, 1, 1)
+BUNDLE = Path(__file__).resolve().parent / "bundle" / "data.xz"  # 內建資料；一般版本沒有這個檔案
 
 
 def local_minute(dt: datetime) -> int:
@@ -69,6 +73,21 @@ class Dataset:
             "missing": missing or [],  # 完全沒有資料的月份
             "demo": demo,
         }
+
+    def save(self, path: Path) -> None:
+        """存成一個檔案（xz 壓縮）：第一行是 info 的 JSON，後面是 minutes。"""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(lzma.compress(json.dumps(self.info, ensure_ascii=False).encode() + b"\n" + self.minutes))
+
+    @classmethod
+    def load(cls, path: Path) -> Dataset:
+        info, minutes = lzma.decompress(path.read_bytes()).split(b"\n", 1)
+        data = cls.__new__(cls)
+        data.info, data.minutes = json.loads(info), minutes
+        data.count = data.info["count"]
+        if len(minutes) != data.count * 24:
+            raise ValueError("內建資料不完整")
+        return data
 
 
 def _daily(bars: dict | None) -> list[list]:
