@@ -237,6 +237,21 @@ test('掛單在開盤跳空有利時成交在開盤價', () => {
   assert.equal(b.s.positions.TX.avg, 19900);
 });
 
+test('查比已載入更早的時間在第幾根（繪圖用）', () => {
+  const rows = [];
+  for (const day of ['01', '02', '03']) rows.push(...flat(`2026-12-${day} 08:45`, 300), ...flat(`2026-12-${day} 15:00`, 840));
+  const m = market(rows), all = new T.Series(m, 5), part = new T.Series(m, 5);
+  all.rebuild(m.n - 1, 3, 1e6); part.rebuild(m.n - 1, 3, 60);
+  const cut = all.length - part.length, asks = [at('2026-12-01 08:47'), at('2026-12-02 03:13'), at('2026-12-01 14:20'), at('2026-11-30 10:00')];
+  assert.ok(cut > 200);
+  const found = part.locate(asks);
+  assert.equal(found[3], null); // 比全部資料還早
+  asks.slice(0, 3).forEach((t, k) => {
+    const [off, bar] = found[k], i = all.t.findLastIndex((x) => x <= t);
+    assert.deepEqual([cut + off, bar], [i, all.t[i]]);
+  });
+});
+
 test('收盤前自動平倉', () => {
   const e = new T.Engine(market([...flat('2026-12-01 13:43', 2), ...flat('2026-12-01 15:00', 1)]), { ...FREE, autoFlat: true }, 0);
   e.broker.place({ side: SELL, type: 'market', qty: 1 });

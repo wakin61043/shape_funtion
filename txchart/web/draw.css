@@ -1,0 +1,40 @@
+/* 繪圖工具列與文字輸入：看盤程式與歷史模擬交易共用 */
+/* ---- 繪圖工具列（桌機在左側直排；手機在 K 線上方橫排） ---------------------- */
+.drawbar {
+  flex: none; width: 40px; display: flex; flex-direction: column; align-items: center; gap: 2px;
+  padding: 6px 0; background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; scrollbar-width: none;
+}
+.drawbar[hidden] { display: none; }
+.drawbar::-webkit-scrollbar { display: none; }
+.drawbar .sep { width: 24px; height: 1px; background: var(--line); margin: 4px 0; flex: none; }
+.dtool {
+  flex: none; width: 32px; height: 32px; display: grid; place-items: center; padding: 0;
+  background: transparent; color: var(--muted); border: 1px solid transparent; border-radius: 6px; cursor: pointer;
+}
+.dtool svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.dtool:hover { color: var(--text); background: var(--hover); }
+.dtool[aria-pressed="true"] { color: var(--accent-text); background: var(--accent); }
+.dtool:disabled { opacity: 0.35; cursor: default; background: transparent; }
+.dcolor { flex: none; width: 28px; height: 28px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: none; cursor: pointer; }
+.dwidth { flex: none; width: 34px; text-align: center; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 4px; font: inherit; font-size: 11px; padding: 2px 0; }
+.draw-hint {
+  position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); z-index: 4; pointer-events: none;
+  padding: 3px 10px; font-size: 12px; border-radius: 4px; color: var(--text); background: var(--panel);
+  border: 1px solid var(--line); white-space: nowrap; opacity: 0.92;
+}
+#chart-wrap.drawing #chart { cursor: crosshair; }
+#chart-wrap.over-drawing #chart { cursor: move; }
+.text-edit {
+  position: absolute; z-index: 6; min-width: 120px; font: 13px "Microsoft JhengHei", "PingFang TC", sans-serif;
+  background: var(--panel); color: var(--text); border: 1px solid var(--accent); border-radius: 4px; padding: 3px 6px;
+}
+@media (max-width: 760px) {
+  .drawbar { width: auto; height: 42px; flex-direction: row; padding: 0 6px; border-right: 0; border-bottom: 1px solid var(--line); overflow-x: auto; overflow-y: hidden; }
+  .drawbar .sep { width: 1px; height: 24px; margin: 0 4px; }
+  .dtool { width: 36px; height: 36px; }
+  .dwidth { font-size: 16px; width: 48px; }
+}
+@media (max-height: 500px) and (min-width: 761px) {
+  .drawbar { width: 36px; }
+  .dtool { width: 28px; height: 28px; }
+}

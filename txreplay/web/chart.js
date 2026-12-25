@@ -1,5 +1,6 @@
-/* K 線圖：蠟燭、成交量、均線、Supertrend、McGinley、部位與委託價格線（可拖曳改價）、成交箭頭。
+/* K 線圖：蠟燭、成交量、均線、Supertrend、McGinley、部位與委託價格線（可拖曳改價）、成交箭頭、手動繪圖（與看盤程式共用 draw.js）。
    資料來自 TXCORE.Series／Indicators，每一格畫面只更新有變動的 K 棒。 */
+const SCHEDULE = { day: [31500, 49500], night: [54000, 18000] }; // 日盤 08:45–13:45、夜盤 15:00–05:00（秒）
 class ChartView {
   constructor(app) {
     this.app = app;
@@ -25,8 +26,10 @@ class ChartView {
     this.lineKey = '';
     this.hover = null;
     this.drawn = 0;
+    this.times = []; // 每根 K 的時間（秒），繪圖用
     this._highlight();
-    this._drag();
+    this._drag(); // 要比繪圖先掛上事件：游標模式下停損、委託線優先於圖形
+    this._draw();
     this.chart.subscribeCrosshairMove((p) => { this.hover = p && p.time !== undefined ? p.time : null; this.showLegend(); });
     this.chart.timeScale().subscribeVisibleLogicalRangeChange((r) => { if (r && r.from < 150) this._older(); });
   }
@@ -45,6 +48,7 @@ class ChartView {
     const n = this.series.length, width = this.el.clientWidth < 600 ? 70 : 150;
     this.chart.timeScale().setVisibleLogicalRange({ from: n - width, to: n + 8 });
     this.candles.priceScale().applyOptions({ autoScale: true });
+    this.draw.onReload.forEach((fn) => fn());
   }
   theme() {
     const c = (n) => this.color(n);
@@ -57,6 +61,7 @@ class ChartView {
     this.up = c('--up'); this.down = c('--down');
     this.candles.applyOptions({ upColor: this.up, downColor: this.down, wickUpColor: this.up, wickDownColor: this.down });
     if (this.series) this.drawAll();
+    this.draw.onTheme.forEach((fn) => fn());
   }
   restyle() { this.ind.configure(this.app.prefs); this.drawAll(); }
   _older() { // 往左拖到底：多載入一倍的 K 棒
@@ -81,6 +86,7 @@ class ChartView {
   }
   drawAll() {
     const ts = this.chart.timeScale(), range = this.drawn ? ts.getVisibleLogicalRange() : null, before = this.drawn;
+    this.times = this.series.t.map((t) => t * 60);
     this.candles.setData(this._list((i) => this.bar(i)));
     this.volume.setData(this._list((i) => this.vol(i)));
     for (const m of this.app.prefs.ma) {
@@ -118,6 +124,7 @@ class ChartView {
     const n = this.series.length;
     if (n - before > 200) { this.drawAll(); return; }
     for (let i = Math.max(0, before - 1); i < n; i++) {
+      this.times[i] = this.series.t[i] * 60;
       this.candles.update(this.bar(i));
       this.volume.update(this.vol(i));
       for (const [period, line] of this.mas) { const p = this._ma(i, period); if (p) line.update(p); }
@@ -265,9 +272,9 @@ class ChartView {
     };
     const priceAt = (ev) => Math.round(this.candles.coordinateToPrice(ev.clientY - this.el.getBoundingClientRect().top));
     this.el.addEventListener('pointerdown', (ev) => {
-      const hit = near(ev);
+      const hit = this.draw.drawing.tool === 'cursor' ? near(ev) : null;
       if (!hit) return;
-      ev.stopPropagation(); ev.preventDefault();
+      ev.stopImmediatePropagation(); ev.preventDefault();
       this.dragging = { level: this.levels[hit.k], line: this.priceLines[hit.k], price: null };
       this.chart.applyOptions({ handleScroll: false, handleScale: false });
       const move = (e2) => { this.dragging.price = priceAt(e2); this.dragging.line.applyOptions({ price: this.dragging.price }); };
@@ -291,6 +298,28 @@ class ChartView {
       const price = this.candles.coordinateToPrice(p.point.y);
       if (price) this.app.pickPrice(Math.round(price));
     });
+  }
+
+  // ---- 手動繪圖 ----
+  // 圖形存在每場模擬裡（meta.drawings）：換一場不會看到別場畫的，也就不會透露之後的走勢
+  _draw() {
+    const view = this, { app } = this;
+    this.draw = {
+      chart: this.chart, candles: this.candles, digits: 0, drawExtra: true, info: { decimals: 0, schedule: SCHEDULE }, ready: Promise.resolve(null),
+      layout: app.prefs.draw, saveLayout: () => app.savePrefs(), color: (name) => view.color(name),
+      onTheme: [], onReload: [], onInfo: [], onSymbol: [],
+      get chartTf() { return view.tf; },
+      get chartTimes() { return view.times; },
+      barAt(t) { const i = view.times.lastIndexOf(t); return i < 0 ? null : view.bar(i); },
+      barPos: (times) => view.series.locate(times.map((t) => t / 60)).map((p) => p && [p[0], p[1] * 60]),
+      loadDrawings: () => app.meta.drawings, saveDrawings(list) { app.meta.drawings = list; app.dirty = true; },
+      pointValue: (points) => `${TXCORE.PRODUCTS[app.desk.product].name}每口 ${app.money(points * TXCORE.PRODUCTS[app.desk.product].point)} 元`,
+    };
+    initDrawing(this.draw);
+  }
+  loadDrawings(dayOnly) { // 換一場模擬
+    this.draw.onInfo.forEach((fn) => fn({ schedule: dayOnly ? { day: SCHEDULE.day } : SCHEDULE }));
+    this.draw.onSymbol.forEach((fn) => fn(this.app.meta.id));
   }
 
   showLegend() {

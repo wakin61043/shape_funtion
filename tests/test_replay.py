@@ -130,7 +130,7 @@ def call(srv, method, path, body=None, headers=None):
 
 def test_server(server):
     assert call(server, "GET", "/api/minutes")[0] == 409  # 還在載入
-    for path in ("/", "/core.js", "/style.css", "/shared/theme.css", "/shared/trend-calc.js", "/shared/lightweight-charts.js"):
+    for path in ("/", "/core.js", "/style.css", "/shared/theme.css", "/shared/trend-calc.js", "/shared/draw.js", "/shared/draw.css", "/shared/lightweight-charts.js"):
         assert call(server, "GET", path)[0] == 200, path
     assert json.loads(call(server, "GET", "/healthz")[1]) == {"app": "txreplay"}
     js = {"Content-Type": "application/json"}

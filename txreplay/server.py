@@ -28,6 +28,8 @@ SHARED_DIR = Path(txchart.__file__).resolve().parent / "web"
 SHARED = {
     "/shared/theme.css": "theme.css",
     "/shared/trend-calc.js": "trend-calc.js",
+    "/shared/draw.js": "draw.js",
+    "/shared/draw.css": "draw.css",
     "/shared/lightweight-charts.js": "vendor/lightweight-charts.standalone.production.js",
     "/shared/icon.png": "icons/icon-192.png",
 }

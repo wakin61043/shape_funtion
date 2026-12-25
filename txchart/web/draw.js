@@ -1,9 +1,10 @@
 /* 手動繪圖：趨勢線、射線、延伸線、水平線、水平射線、垂直線、平行通道、矩形、斐波那契回撤、文字。
+   看盤程式（window.txchart）與歷史模擬交易（txreplay/web/chart.js）共用；tx 是圖表與存檔的接口。
+   歷史模擬交易另外有斐波那契延伸、風報比、量測（tx.drawExtra）。
    點用（K 棒時間, 價格）記錄，所有週期共用，存在設定裡（重開、換裝置都在）。
    操作：選工具後在圖上點起點、終點（也可以按住拖曳）；游標模式下點圖形可選取、拖曳移動或拉端點，
    Delete 刪除選取、Esc 取消。手機一樣用點的：點一下選取，再按住圖形或端點拖曳；點兩下編輯文字。 */
-(() => {
-  const tx = window.txchart;
+function initDrawing(tx) {
   const { chart, candles } = tx;
   const wrap = document.getElementById('chart-wrap');
   const host = document.getElementById('chart');
@@ -11,7 +12,7 @@
   const toggleBtn = document.getElementById('draw-toggle');
 
   // ---- 工具定義 -------------------------------------------------------------
-  const NEED = { trend: 2, ray: 2, xline: 2, hline: 1, hray: 1, vline: 1, channel: 3, rect: 2, fib: 2, text: 1 };
+  const NEED = { trend: 2, ray: 2, xline: 2, hline: 1, hray: 1, vline: 1, channel: 3, rect: 2, fib: 2, text: 1, fibext: 3, rr: 3, measure: 2 };
   const ICON = {
     cursor: '<path d="M6 3l11 9-5 .8 3 6.2-2.2 1-3-6.2L6 17z"/>',
     trend: '<path d="M5 19L19 5"/><circle cx="5" cy="19" r="1.8"/><circle cx="19" cy="5" r="1.8"/>',
@@ -24,6 +25,9 @@
     rect: '<rect x="4" y="6" width="16" height="12" rx="1"/>',
     fib: '<path d="M3 5h18M3 9.5h18M3 13h18M3 19h18"/><path d="M5 19L19 5" stroke-dasharray="2 2"/>',
     text: '<path d="M6 5h12M12 5v14M9 19h6"/>',
+    fibext: '<path d="M11 4h10M11 9h10M11 14h10"/><path d="M3 20l4-9 3 6 4-8" stroke-dasharray="2 2"/>',
+    rr: '<path d="M4 13h16M4 4h16v16H4z"/><path d="M12 11V6.5M10 8.5l2-2 2 2"/>',
+    measure: '<path d="M3 16L16 3l5 5L8 21z"/><path d="M7 12l2 2M10 9l3 3M13 6l2 2"/>',
     magnet: '<path d="M6 4v8a6 6 0 0 0 12 0V4"/><path d="M6 8h3M15 8h3"/>',
     del: '<path d="M6 6l12 12M18 6L6 18"/>',
     clear: '<path d="M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13M10.5 11v5.5M13.5 11v5.5"/>',
@@ -35,14 +39,17 @@
     ['hline', '水平線'], ['hray', '水平射線'], ['vline', '垂直線'],
     null,
     ['channel', '平行通道'], ['rect', '矩形'], ['fib', '斐波那契回撤'], ['text', '文字'],
+    ...(tx.drawExtra ? [null, ['fibext', '斐波那契延伸'], ['rr', '風報比（進場、停損、停利）'], ['measure', '量測（點數、漲跌幅、根數、時間）']] : []),
   ];
   const HINT = {
     trend: '點起點、再點終點（或按住拖曳）', ray: '點起點、再點方向', xline: '點兩點決定直線',
     hline: '點一下放水平線', hray: '點一下放水平射線', vline: '點一下放垂直線',
     channel: '點兩點畫中軸線，第三點決定通道寬度', rect: '點兩個對角', fib: '點起點（波段起點）、再點終點',
-    text: '點一下放文字',
+    text: '點一下放文字', fibext: '點波段起點、波段終點，再點回檔的位置', rr: '點進場價，再點停損、停利',
+    measure: '點起點、再點終點（或按住拖曳）',
   };
   const FIB = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
+  const FIBEXT = [0, 0.382, 0.618, 1, 1.272, 1.618, 2, 2.618];
 
   // ---- 狀態 -----------------------------------------------------------------
   let drawings = [];
@@ -159,10 +166,9 @@
       if (!keys.length) return;
       keys.forEach((k) => past.map.set(k, undefined)); // 查詢中，不重複問
       try {
-        const res = await fetch(tx.api(`/api/bar_pos?tf=${tf}&ref=${ref}&t=${keys.join(',')}`));
-        const data = await res.json();
+        const pos = tx.barPos ? tx.barPos(keys) : (await (await fetch(tx.api(`/api/bar_pos?tf=${tf}&ref=${ref}&t=${keys.join(',')}`))).json()).pos;
         if (past.tf !== tf || past.ref !== ref) return;
-        keys.forEach((k, i) => past.map.set(k, data.pos?.[i] ?? null));
+        keys.forEach((k, i) => past.map.set(k, pos?.[i] ?? null));
         redraw();
       } catch (_) {
         keys.forEach((k) => past.map.delete(k)); // 之後重畫時再問
@@ -256,6 +262,11 @@
   };
   const alpha = (hex, a) => hex + Math.round(a * 255).toString(16).padStart(2, '0');
   const fmtP = (p) => Number(p).toLocaleString('en-US', { maximumFractionDigits: tx.digits });
+  const signed = (v) => (v > 0 ? '+' : v < 0 ? '−' : '') + fmtP(Math.abs(v));
+  function duration(sec) {
+    const m = Math.round(sec / 60), d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60);
+    return [d && `${d} 天`, h && `${h} 小時`, (m % 60 || !m) && `${m % 60} 分`].filter(Boolean).join(' ');
+  }
   const FONT = '12px "Microsoft JhengHei", "PingFang TC", sans-serif';
 
   // 兩點連線延伸到畫布邊緣（ray 只往第二點方向延伸）
@@ -267,7 +278,7 @@
     return [a, [x1 + dx * far, y1 + dy * far]];
   }
 
-  // 一個圖形的幾何：線段（給繪製與點選）、填色區、文字、端點
+  // 一個圖形的幾何：線段（給繪製與點選）、填色區、文字、端點。線段、填色區、文字可以帶 color 蓋過圖形顏色
   function geometry(d, W, H) {
     const P = d.points.map((pt) => [X(pt.t), Y(pt.p)]);
     if (P.some(([x, y]) => x === null || y === null)) return null;
@@ -320,6 +331,48 @@
         if (ys.length) g.fills.push([[x1, Math.min(...ys)], [x2, Math.min(...ys)], [x2, Math.max(...ys)], [x1, Math.max(...ys)]]);
         break;
       }
+      case 'fibext': {
+        g.dashed.push([a, b]);
+        if (!c) break;
+        g.dashed.push([b, c]);
+        const [p1, p2, p3] = d.points.map((pt) => pt.p), x2 = c[0] + Math.max(120, Math.abs(b[0] - a[0]));
+        for (const lv of FIBEXT) {
+          const price = p3 + (p2 - p1) * lv, y = Y(price);
+          if (y === null) continue;
+          g.segs.push([[c[0], y], [x2, y]]);
+          g.labels.push({ text: `${lv} (${fmtP(price)})`, x: c[0] + 4, y: y - 8, small: true });
+        }
+        break;
+      }
+      case 'rr': {
+        const [entry, stop, target] = d.points.map((pt) => pt.p), up = tx.color('--up'), down = tx.color('--down');
+        const xs = P.map((q) => q[0]), x1 = Math.min(...xs), x2 = Math.max(...xs, x1 + 90);
+        const side = Math.sign(entry - stop); // 停損在下面＝做多
+        const zone = (y, col, title, price, sign) => {
+          g.fills.push(Object.assign([[x1, a[1]], [x2, a[1]], [x2, y], [x1, y]], { color: col }));
+          g.segs.push(Object.assign([[x1, y], [x2, y]], { color: col }));
+          const pts = Math.abs(price - entry), money = tx.pointValue ? tx.pointValue(pts) : '';
+          g.labels.push({ text: `${title} ${fmtP(price)}（${sign}${fmtP(pts)} 點${money && `，${money}`}）`, x: x1 + 4, y: y + (y > a[1] ? 13 : -13), box: true, keep: true, color: col });
+        };
+        g.segs.push([[x1, a[1]], [x2, a[1]]]);
+        zone(b[1], down, '停損', stop, '−');
+        if (!c) break;
+        const good = side && Math.sign(target - entry) === side;
+        if (good) zone(c[1], up, '停利', target, '+');
+        else g.dashed.push([[x1, c[1]], [x2, c[1]]]);
+        g.labels.push({ text: good ? `${side > 0 ? '做多' : '做空'} ${fmtP(entry)}・風報比 1：${(Math.abs(target - entry) / Math.abs(entry - stop)).toFixed(2)}` : '停損、停利要在進場價的兩側', x: x1 + 4, y: a[1], box: true, keep: true });
+        break;
+      }
+      case 'measure': {
+        const [p1, p2] = d.points.map((pt) => pt.p), col = tx.color(p2 >= p1 ? '--up' : '--down');
+        const r = [[a[0], a[1]], [b[0], a[1]], [b[0], b[1]], [a[0], b[1]]];
+        g.fills.push(Object.assign(r, { color: col }));
+        [[r[0], r[1]], [r[1], r[2]], [r[2], r[3]], [r[3], r[0]]].forEach((s) => g.segs.push(Object.assign(s, { color: col })));
+        g.dashed.push([a, b]);
+        const [t1, t2] = d.points.map((pt) => pt.t), bars = Math.abs(locate(t2).i - locate(t1).i);
+        g.labels.push({ text: `${signed(p2 - p1)} 點（${signed(((p2 - p1) / p1) * 100)}%）・${bars} 根・${duration(Math.abs(t2 - t1))}`, x: Math.min(a[0], b[0]), y: b[1] + (p2 >= p1 ? -14 : 14), box: true, keep: true, color: col });
+        break;
+      }
       case 'text': g.labels.push({ text: d.text || '文字', x: a[0], y: a[1], box: true }); break;
     }
     return g;
@@ -332,13 +385,15 @@
     ctx.lineWidth = d.width || 1;
     ctx.strokeStyle = col;
     for (const poly of g.fills) {
-      ctx.fillStyle = alpha(col, d.type === 'fib' ? 0.06 : 0.14);
+      ctx.fillStyle = alpha(poly.color || col, d.type === 'fib' ? 0.06 : 0.14);
       ctx.beginPath();
       poly.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
       ctx.closePath();
       ctx.fill();
     }
-    for (const [p, q] of g.segs) {
+    for (const seg of g.segs) {
+      const [p, q] = seg;
+      ctx.strokeStyle = seg.color || col;
       ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); ctx.stroke();
     }
     ctx.setLineDash([4, 4]);
@@ -355,9 +410,10 @@
         ctx.font = '13px "Microsoft JhengHei", "PingFang TC", sans-serif';
         const w = ctx.measureText(l.text).width;
         ctx.fillStyle = alpha(tx.color('--label-bg'), 0.8);
-        ctx.fillRect(l.x - 3, l.y - 10, w + 6, 20);
-        ctx.fillStyle = col;
-        ctx.fillText(l.text, l.x, l.y);
+        const x = l.keep ? Math.max(4, Math.min(l.x, W - w - 6)) : l.x; // keep：靠近右邊時往左移，整行都看得到
+        ctx.fillRect(x - 3, l.y - 10, w + 6, 20);
+        ctx.fillStyle = l.color || col;
+        ctx.fillText(l.text, x, l.y);
         ctx.font = FONT;
       } else {
         ctx.fillStyle = col;
@@ -473,12 +529,13 @@
   let saveTimer = null;
   let unsaved = null;
   function save() {
+    updateButtons();
+    if (tx.saveDrawings) { tx.saveDrawings(drawings); return; }
     const id = tx.symbolId;
     saved[id] = drawings;
     unsaved = id === tx.DEFAULT_SYMBOL ? { drawings } : { symbol_drawings: { [id]: drawings } };
     clearTimeout(saveTimer);
     saveTimer = setTimeout(flush, 500);
-    updateButtons();
   }
   function flush() {
     clearTimeout(saveTimer);
@@ -577,7 +634,10 @@
       hover = pt;
       downAt = { x, y, id: e.pointerId };
       host.setPointerCapture(e.pointerId);
-      if (pending.points.length >= NEED[pending.type]) finish();
+      if (pending.points.length >= NEED[pending.type]) {
+        finish();
+        block = true; // 畫完會切回游標，但這一下還是不要傳給圖表（放開時才解除）
+      }
       redraw();
       return;
     }
@@ -680,7 +740,7 @@
   });
 
   document.addEventListener('keydown', (e) => {
-    if (/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+    if (/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) || document.querySelector('dialog[open]')) return;
     if (e.key === 'Escape') {
       if (pending || tool !== 'cursor') { pending = null; hover = null; setTool('cursor'); }
       else if (selected) { selected = null; updateButtons(); }
@@ -797,14 +857,14 @@
   }
   tx.onTheme.push(themeColor);
   // 給除錯／測試看目前的圖形與換算結果
-  tx.drawing = { list: () => drawings, x: X, y: Y, logical: timeToLogical, hit: (x, y, tol) => hitTest(x, y, tol), get selected() { return selected; } };
+  tx.drawing = { list: () => drawings, x: X, y: Y, logical: timeToLogical, hit: (x, y, tol) => hitTest(x, y, tol), get selected() { return selected; }, get tool() { return tool; } };
   tx.onReload.push(redraw);
   // 切換商品：先存好舊商品的圖形，再換成新商品自己的
   tx.onInfo.push((info) => { useSchedule(info.schedule); fut = { tf: null, from: null, times: [] }; });
   tx.onSymbol.push((id) => {
     flush();
     past = { tf: null, ref: null, map: new Map(), asking: new Set() };
-    drawings = saved[id] || [];
+    drawings = (tx.loadDrawings ? tx.loadDrawings() : saved[id]) || [];
     selected = drag = null;
     setTool('cursor');
   });
@@ -819,4 +879,5 @@
     updateButtons();
     redraw();
   });
-})();
+}
+if (window.txchart) initDrawing(window.txchart);

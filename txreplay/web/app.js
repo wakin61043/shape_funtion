@@ -5,7 +5,7 @@
   // 每秒走幾秒行情
   const SPEEDS = [[20, '20 秒'], [60, '1 分鐘'], [120, '2 分鐘'], [300, '5 分鐘'], [600, '10 分鐘'], [1200, '20 分鐘'], [1800, '30 分鐘'], [3600, '1 小時'], [7200, '2 小時'], [18000, '5 小時']];
   const PREFS = {
-    theme: 'dark', tf: 5, speed: 1, night: true, mode: 'flash', product: 'TX', ladder: 5, pauseFill: true, pauseOpen: false, desk: 205, cfg: {},
+    theme: 'dark', tf: 5, speed: 1, night: true, mode: 'flash', product: 'TX', ladder: 5, pauseFill: true, pauseOpen: false, desk: 205, cfg: {}, draw: {},
     ma: [[5, '#f5c242', true], [10, '#4fc3f7', false], [20, '#e040fb', true], [60, '#ff9800', true], [120, '#8bc34a', false], [240, '#9e9e9e', false]].map(([period, color, on]) => ({ period, color, on, width: 1 })),
     supertrend: { on: true, period: 10, mult: 3, rma: true, signals: true, highlight: true, width: 2, up_color: '#ef5350', dn_color: '#26a69a' },
     mcginley: { on: true, period: 14, color: '#2979ff', width: 2 },
@@ -310,6 +310,7 @@
     engine.broker.events = [];
     $('dlg-new').close();
     app.chart.open(app.prefs.tf);
+    app.chart.loadDrawings(engine.cfg.dayOnly);
     app.show(true);
     app.dirty = true;
     app.save();

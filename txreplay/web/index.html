@@ -31,6 +31,7 @@
   })();
 </script>
 <link rel="stylesheet" href="/shared/theme.css">
+<link rel="stylesheet" href="/shared/draw.css">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -41,6 +42,7 @@
   </nav>
   <div id="ind-chips" class="chips" role="group" aria-label="顯示哪些均線與指標"></div>
   <div class="menu">
+    <button id="draw-toggle" class="btn" type="button" aria-controls="drawbar" aria-pressed="false" title="顯示或收起繪圖工具">繪圖</button>
     <button id="open-ind" class="btn" type="button" title="均線、Supertrend、McGinley 的參數與顏色、畫面配色">指標</button>
     <button id="open-cfg" class="btn" type="button" title="手續費、期交稅、滑價、保證金">帳戶</button>
     <button id="open-new" class="btn" type="button" title="開始新的模擬，或接續之前的">換一場</button>
@@ -57,7 +59,10 @@
 </section>
 <main>
   <section class="left">
-    <div id="chart-wrap"><div id="chart"></div><div id="legend"></div><div id="toasts" role="status"></div></div>
+    <div class="chart-row">
+      <div id="drawbar" class="drawbar" role="toolbar" aria-label="繪圖工具" hidden></div>
+      <div id="chart-wrap"><div id="chart"></div><div id="legend"></div><div id="toasts" role="status"></div></div>
+    </div>
     <div class="play" role="toolbar" aria-label="播放控制">
       <button id="play" class="btn primary" type="button" title="空白鍵">▶ 播放</button>
       <button id="next-bar" class="btn" type="button" title="走到這根 K 收完（→）">下一根 K</button>
@@ -146,6 +151,7 @@
 <script src="/shared/lightweight-charts.js"></script>
 <script src="/shared/trend-calc.js"></script>
 <script src="core.js"></script>
+<script src="/shared/draw.js"></script>
 <script src="chart.js"></script>
 <script src="trade.js"></script>
 <script src="app.js"></script>
