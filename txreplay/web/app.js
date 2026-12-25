@@ -11,6 +11,8 @@
     mcginley: { on: true, period: 14, color: '#2979ff', width: 2 },
   };
 
+  const host = window.replayHost || null; // 手機 App 提供的功能（android/web/bridge.js）；電腦版沒有
+
   const app = window.replay = {
     prefs: structuredClone(PREFS), engine: null, meta: null, playing: false,
     money: (v) => Math.round(v).toLocaleString('en-US'),
@@ -136,6 +138,7 @@
     if (on && app.engine.ended) { app.toast('已經播到資料的最後一天'); on = false; }
     app.playing = on;
     $('play').textContent = on ? '⏸ 暫停' : '▶ 播放';
+    if (host) host.playing(on); // 播放中不要關螢幕
     if (on) { lastFrame = performance.now(); budget = 0; requestAnimationFrame(frame); } else if (app.engine) { app.show(); app.save(); }
   }
   function frame(now) {
@@ -260,6 +263,7 @@
     document.documentElement.dataset.theme = app.prefs.theme;
     app.chart.theme();
     app.desk.equityChart = null;
+    if (host) host.theme(app.chart.color('--panel'), app.prefs.theme === 'light');
     if (app.engine) app.show(true);
   }
   $('open-ind').addEventListener('click', () => { setPlaying(false); indicatorForm(); $('dlg-ind').showModal(); });
@@ -428,7 +432,11 @@
     await openNew();
   }
   setInterval(() => app.save(), 10000);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) app.save(); });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) return;
+    if (host && app.playing) setPlaying(false); // 手機切到別的 App 或關螢幕：先暫停，回來才不會錯過行情
+    app.save();
+  });
   window.replayBooted = true; // 檔案都載到了，index.html 不用再重新整理
   boot().catch((err) => { console.error(err); $('load-text').textContent = `啟動失敗：${err.message}`; });
 })();

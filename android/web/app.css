@@ -1,0 +1,103 @@
+/* 手機 App 的版面，接在 style.css 之後（不載入 narrow.css）。版面種類見 layout.js。 */
+html { overscroll-behavior: none; -webkit-tap-highlight-color: transparent; }
+body { display: grid; height: 100dvh; overflow: hidden; user-select: none; -webkit-user-select: none; }
+input { user-select: text; -webkit-user-select: text; }
+main, .left { display: contents; }
+.bar { grid-area: head; } .acct { grid-area: acct; } .chart-row { grid-area: chart; min-height: 0; } .play { grid-area: play; } .split { grid-area: split; }
+.desk { grid-area: desk; } .trade { grid-area: trade; } #panes { grid-area: panes; }
+#chart { touch-action: none; }
+#panes { display: none; }
+#product { grid-area: product; } .mini { grid-area: mini; } .qty { grid-area: qty; } .attach { grid-area: attach; } #mode { grid-area: mode; } .trade > .msg { grid-area: msg; }
+
+/* 手指好按的大小 */
+.btn, .seg button { min-height: 36px; } .btn.small { min-height: 32px; padding: 2px 10px; }
+.ladder { --row: 30px; touch-action: pan-y; } .lrow button { font-size: 14px; } .lrow span { font-size: 14px; }
+.qty > span { white-space: nowrap; } .qty button, .priceline button:not(.btn) { min-width: 34px; min-height: 36px; } .qty input, .attach input, .priceline input { min-height: 36px; font-size: 15px; }
+.tabs { overflow-x: auto; scrollbar-width: none; } .tabs button[role="tab"] { padding: 9px 10px; }
+.split { height: 14px; display: grid; place-items: center; } .split::before { content: ""; width: 44px; height: 4px; border-radius: 2px; background: var(--muted); }
+input[type="range"] { height: 32px; } input[type="checkbox"] { width: 18px; height: 18px; flex: none; }
+td input { min-height: 32px; } .dlg { padding: 16px; } .dlg .actions { position: sticky; bottom: -16px; padding: 10px 0 16px; background: var(--panel); }
+#dlg-new[open] { display: flex; flex-direction: column; } #dlg-new > * { flex: none; } #dlg-new #saved { order: -1; margin: 0 0 16px; padding: 0 0 14px; border: 0; border-bottom: 1px solid var(--line); } #saved-list { max-height: 30dvh; overflow-y: auto; } /* 接續上一場放最上面 */
+.dlg footer { margin: 14px -16px -16px; padding: 8px 16px; }
+#legend { font-size: 11px; right: 66px; } .hint { display: none; } #type-hint { display: block; }
+
+/* 標題列：窄的時候第一行現價＋選單，第二行週期＋指標（指標可左右滑） */
+.bar { flex-wrap: wrap; gap: 6px 8px; padding: 6px 8px; } .quote { min-width: 0; white-space: nowrap; } .quote strong { display: none; }
+.chips { order: 9; min-width: 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; } .chips button { flex: none; padding: 5px 10px; font-size: 12px; }
+.acct { display: flex; justify-content: space-between; gap: 14px; padding: 4px 10px; overflow-x: auto; scrollbar-width: none; }
+.acct div { flex: none; } .acct span { display: block; font-size: 11px; margin: 0; } .acct b { font-size: 13px; }
+.play { gap: 6px; padding: 6px 8px 9px; } #play { min-width: 92px; } .speed { flex: 1; min-width: 190px; } .speed input { flex: 1; width: 60px; } .speed output { min-width: 98px; font-size: 12px; } #more { min-width: 42px; }
+.clock { margin-left: auto; white-space: nowrap; } .clock b { font-size: 13px; } .clock small { margin-left: 4px; }
+.play:not(.more) .goto, .play:not(.more) #goto-btn, .play:not(.more) .tick { display: none; } .goto, .goto-btn, .tick { order: 5; min-height: 36px; } #goto-btn { order: 5; } .goto input { min-height: 36px; }
+
+:is([data-layout="cover"], [data-layout="book"]) .bar { display: grid; grid-template: "quote menu menu" auto "tfs tfs chips" auto / auto auto minmax(0, 1fr); align-content: start; }
+:is([data-layout="cover"], [data-layout="book"]) .menu { grid-area: menu; justify-self: end; } :is([data-layout="cover"], [data-layout="book"]) .menu .btn { padding: 4px 6px; }
+:is([data-layout="cover"], [data-layout="book"]) #tfs { grid-area: tfs; } :is([data-layout="cover"], [data-layout="book"]) #tfs button { padding: 4px 7px; }
+:is([data-layout="cover"], [data-layout="book"]) .chips { grid-area: chips; min-width: 0; } :is([data-layout="cover"], [data-layout="book"]) .quote { grid-area: quote; flex-direction: column; gap: 0; line-height: 1.15; }
+:is([data-layout="cover"], [data-layout="book"]) #chg { font-size: 12px; }
+
+/* 內螢幕攤平 */
+[data-layout="wide"] body {
+  grid-template: "head head" auto "acct acct" auto "chart trade" minmax(110px, 1fr) "play trade" auto "split trade" auto "desk trade" auto / minmax(0, 1fr) clamp(292px, 36vw, 350px);
+}
+[data-layout="wide"] .qty > span:first-child { display: none; } .qty input { min-width: 44px; }
+[data-layout="wide"] .desk { height: min(var(--desk, 205px), 40dvh); }
+
+/* 內螢幕半摺，摺痕是直的 */
+[data-layout="book"] body {
+  grid-template: "head . acct" auto "chart . trade" minmax(110px, 1fr) "play . trade" auto "split . trade" auto "desk . trade" auto / var(--hinge-a) var(--hinge-gap) minmax(0, 1fr);
+}
+[data-layout="book"] .desk { height: min(var(--desk, 205px), 40dvh); }
+[data-layout="book"] .acct { flex-wrap: wrap; justify-content: flex-start; align-content: center; gap: 4px 18px; border-left: 1px solid var(--line); }
+
+/* 內螢幕半摺，摺痕是橫的：上半只看，下半操作 */
+[data-layout="table"] body {
+  grid-template: "head head" auto "chart chart" calc(var(--hinge-a) - var(--head)) ". ." var(--hinge-gap) "play play" auto "trade acct" auto "trade desk" minmax(0, 1fr) / minmax(0, 1.3fr) minmax(0, 1fr);
+}
+[data-layout="table"] :is(.chips, .split) { display: none; }
+[data-layout="table"] .desk { height: auto; }
+[data-layout="table"] .trade {
+  display: grid; grid-template: "product flash" auto "mini flash" auto "qty flash" auto "attach flash" auto "mode flash" auto "msg flash" 1fr / minmax(0, 1fr) minmax(0, 1.25fr);
+  gap: 6px 9px; border-left: 0; border-right: 1px solid var(--line);
+}
+[data-layout="table"] :is(#flash, #ticket) { grid-area: flash; min-height: 0; } [data-layout="table"] #ticket { overflow-y: auto; align-content: start; }
+[data-layout="table"] .quick { display: none; } [data-layout="table"] .qty input { flex: 1; }
+
+/* 外螢幕、分割畫面 */
+[data-layout="cover"] body {
+  grid-template: "head" auto "acct" auto "chart" minmax(0, 1fr) "play" auto "split" auto "panes" auto "pane" auto / minmax(0, 1fr);
+}
+[data-layout="cover"] :is(.trade, .desk) { height: min(var(--panel-h, 44dvh), 62dvh); }
+[data-layout="cover"][data-pane="none"] .split { display: none; }
+[data-layout="cover"] .acct div { display: flex; align-items: baseline; gap: 5px; }
+[data-layout="cover"] :is(.grid, .cfg, .stats) { grid-template-columns: minmax(0, 1fr); } [data-layout="cover"] .three label { font-size: 11px; }
+[data-layout="cover"]:not([data-pane="none"]) #legend :is(br, br ~ i) { display: none; } /* 圖表矮的時候只留開高低收 */
+:is([data-layout="cover"], [data-layout="land"]) .toast:nth-last-child(n+3) { display: none; } /* 通知最多兩則，不要蓋住圖表 */
+[data-layout="cover"] #legend { right: 60px; } [data-layout="cover"] #legend b { margin-right: 4px; }
+
+/* 外螢幕橫放 */
+[data-layout="land"] body { grid-template: "head head" auto "chart panes" auto "chart pane" minmax(0, 1fr) "play pane" auto / minmax(0, 1fr) 330px; }
+[data-layout="land"] :is(.chips, .acct, .split, .clock small) { display: none; } [data-layout="land"] .desk { height: auto; }
+[data-layout="land"] #panes [data-pane="none"] { display: none; }
+
+/* 兩種外螢幕版面：下單與明細共用一格，用上方按鈕切換；下單匣先放最常用的，停損停利與刪單往下捲 */
+:is([data-layout="cover"], [data-layout="land"]) #panes { display: flex; } #panes button { border-radius: 0; border-top: 0; padding: 4px 2px; }
+:is([data-layout="cover"], [data-layout="land"]) :is(.trade, .desk) { grid-area: pane; border-left: 0; }
+:is([data-layout="cover"], [data-layout="land"]):not([data-pane="trade"]) .trade, :is([data-layout="cover"], [data-layout="land"]):not([data-pane="desk"]) .desk { display: none; }
+:is([data-layout="cover"], [data-layout="land"]) .trade { display: grid; grid-template: "product qty" auto "mini mini" auto "form form" auto "attach attach" auto "msg msg" auto / minmax(0, 1fr) auto; align-content: start; gap: 6px 8px; }
+:is([data-layout="cover"], [data-layout="land"]) :is(#mode, .quick, .qty > span:first-child) { display: none; }
+:is([data-layout="cover"], [data-layout="land"]) :is(#flash, #ticket) { grid-area: form; min-height: auto; }
+:is([data-layout="cover"], [data-layout="land"]) .mini { min-height: auto; padding: 3px 8px; grid-template-columns: 1fr auto auto; } :is([data-layout="cover"], [data-layout="land"]) .mini > .muted { padding: 5px 0; }
+:is([data-layout="cover"], [data-layout="land"]) .ladder { flex: none; height: calc(var(--row) * 9 + 2px); } :is([data-layout="cover"], [data-layout="land"]) .ladder-tools { order: 5; }
+
+/* 外螢幕打字時鍵盤占掉一半：先收起圖表，讓輸入欄看得到 */
+.kb[data-layout="cover"] :is(.chart-row, .acct, .play, .split, .chips, #panes) { display: none; }
+.kb[data-layout="cover"] body { grid-template: "head" auto "pane" minmax(0, 1fr) / minmax(0, 1fr); } .kb[data-layout="cover"] :is(.trade, .desk) { height: auto; }
+
+/* 繪圖工具：窄的圖表放上方橫排，內螢幕放左側 */
+.drawbar { grid-template-columns: 38px; padding: 4px 3px; } .drawbar .sep { width: 28px; } .dtool { width: 36px; height: 36px; }
+:is([data-layout="cover"], [data-layout="book"]) .chart-row { flex-direction: column; }
+:is([data-layout="cover"], [data-layout="book"]) .drawbar { display: flex; flex-direction: row; width: auto; height: 44px; padding: 0 6px; border-right: 0; border-bottom: 1px solid var(--line); overflow: auto hidden; }
+:is([data-layout="cover"], [data-layout="book"]) .drawbar .sep { width: 1px; height: 24px; margin: 0 4px; }
+:is([data-layout="wide"], [data-layout="table"], [data-layout="land"]) .drawbar { display: grid; width: auto; height: auto; border-right: 1px solid var(--line); border-bottom: 0; overflow: hidden auto; }
+:is([data-layout="wide"], [data-layout="table"], [data-layout="land"]) .drawbar .sep { width: 28px; height: 1px; margin: 2px 0; }

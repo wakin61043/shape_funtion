@@ -262,23 +262,39 @@ class ChartView {
   // 拖曳停利、停損、委託的價格線改價；點圖把價格帶進下單匣
   _drag() {
     const near = (ev) => {
-      const y = ev.clientY - this.el.getBoundingClientRect().top;
+      const y = ev.clientY - this.el.getBoundingClientRect().top, reach = ev.pointerType === 'mouse' ? 6 : 16; // 手指沒那麼準
       let best = null;
       (this.levels || []).forEach((l, k) => {
         const at = l.move ? this.candles.priceToCoordinate(l.price) : null;
-        if (at !== null && Math.abs(at - y) <= 6 && (!best || Math.abs(at - y) < best.d)) best = { k, d: Math.abs(at - y) };
+        if (at !== null && Math.abs(at - y) <= reach && (!best || Math.abs(at - y) < best.d)) best = { k, d: Math.abs(at - y), offset: at - y };
       });
       return best;
     };
-    const priceAt = (ev) => Math.round(this.candles.coordinateToPrice(ev.clientY - this.el.getBoundingClientRect().top));
+    const priceAt = (ev, offset) => Math.round(this.candles.coordinateToPrice(ev.clientY + offset - this.el.getBoundingClientRect().top));
+    // 觸控拖線時圖表不能收到這次觸控：它會當成長按而進入十字線模式，之後就滑不動圖表。
+    // touchstart 在 pointerdown 之後、touchend 在 pointerup 之後，所以另外記到 touchend 為止
+    let touching = false;
+    for (const name of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) {
+      this.el.addEventListener(name, (ev) => {
+        if (name === 'touchstart' && ev.touches.length === 1) touching = !!this.dragging;
+        if (touching) { ev.stopPropagation(); if (ev.cancelable) ev.preventDefault(); }
+      }, { capture: true, passive: false });
+    }
     this.el.addEventListener('pointerdown', (ev) => {
+      if (this.dragging) { ev.stopImmediatePropagation(); return; } // 拖曳中又碰到第二根手指
       const hit = this.draw.drawing.tool === 'cursor' ? near(ev) : null;
       if (!hit) return;
       ev.stopImmediatePropagation(); ev.preventDefault();
       this.dragging = { level: this.levels[hit.k], line: this.priceLines[hit.k], price: null };
       this.chart.applyOptions({ handleScroll: false, handleScale: false });
-      const move = (e2) => { this.dragging.price = priceAt(e2); this.dragging.line.applyOptions({ price: this.dragging.price }); };
-      const up = () => {
+      const move = (e2) => {
+        if (e2.pointerId !== ev.pointerId) return;
+        // 上下移動夠多才算改價：在線附近左右滑動圖表、或只是點一下，不會動到停損
+        if (this.dragging.price === null && Math.abs(e2.clientY - ev.clientY) < (ev.pointerType === 'mouse' ? 2 : 8)) return;
+        this.dragging.price = priceAt(e2, hit.offset); this.dragging.line.applyOptions({ price: this.dragging.price });
+      };
+      const up = (e2) => {
+        if (e2.pointerId !== ev.pointerId) return;
         window.removeEventListener('pointermove', move);
         window.removeEventListener('pointerup', up);
         window.removeEventListener('pointercancel', up);

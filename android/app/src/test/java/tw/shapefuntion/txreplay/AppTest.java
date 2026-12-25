@@ -1,0 +1,71 @@
+package tw.shapefuntion.txreplay;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
+
+import android.graphics.Rect;
+import java.io.File;
+import java.util.List;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.Shadows;
+import org.robolectric.android.controller.ActivityController;
+import org.robolectric.annotation.Config;
+import android.webkit.WebView;
+import android.view.ViewGroup;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 35)
+public class AppTest {
+    @Rule public TemporaryFolder tmp = new TemporaryFolder();
+
+    @Test
+    public void savesRoundTrip() {
+        SaveStore store = new SaveStore(new File(tmp.getRoot(), "replay"));
+        assertEquals("", store.read("abc1"));
+        assertTrue(store.names().isEmpty());
+        assertTrue(store.write("abc1", "{\"名稱\":\"測試\"}"));
+        assertTrue(store.write("_prefs", "{}"));
+        assertEquals("{\"名稱\":\"測試\"}", store.read("abc1"));
+        List<String> names = store.names();
+        assertEquals(2, names.size());
+        assertTrue(store.remove("abc1"));
+        assertEquals("", store.read("abc1"));
+    }
+
+    @Test
+    public void rejectsPathsOutsideTheFolder() {
+        SaveStore store = new SaveStore(tmp.getRoot());
+        assertThrows(IllegalArgumentException.class, () -> store.write("../x", "{}"));
+        assertThrows(IllegalArgumentException.class, () -> store.read(null));
+    }
+
+    @Test
+    public void foldIsInCssPixels() {
+        // 內螢幕直立，摺痕在中間（1968 寬、density 2.625），網頁左上角在狀態列下方
+        assertEquals("{\"half\":true,\"vertical\":true,\"start\":374.9,\"end\":374.9}", Fold.json(new Rect(984, 0, 984, 2184), true, true, 0, 90, 2.625f));
+        assertEquals("{\"half\":false,\"vertical\":false,\"start\":340.6,\"end\":340.6}", Fold.json(new Rect(0, 984, 2184, 984), false, false, 0, 90, 2.625f));
+        assertEquals("null", Fold.json(null, 0, 0, 2.625f));
+    }
+
+    @Test
+    public void startsPausesAndSurvivesFolding() {
+        ActivityController<MainActivity> app = Robolectric.buildActivity(MainActivity.class).setup();
+        ViewGroup content = app.get().findViewById(android.R.id.content);
+        WebView web = (WebView) ((ViewGroup) content.getChildAt(0)).getChildAt(0);
+        assertEquals("https://appassets.androidplatform.net/index.html", Shadows.shadowOf(web).getLastLoadedUrl());
+        assertNotNull(Shadows.shadowOf(web).getJavascriptInterface("AndroidReplay"));
+        app.get().bars("#151a21", false);
+        app.get().keepAwake(true);
+        app.pause().stop().start().resume();
+        assertFalse(app.get().isFinishing());
+        app.pause().stop().destroy();
+    }
+}

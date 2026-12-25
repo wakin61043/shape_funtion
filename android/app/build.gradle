@@ -1,0 +1,59 @@
+// 歷史模擬交易 Android App。內建檔案由 packaging/android_assets.py 產生在 build-assets/（不進版控）。
+plugins {
+    id "com.android.application"
+}
+
+// 正式簽章：用環境變數指定金鑰檔。沒有設定就用偵錯金鑰，只能測試（換金鑰後手機要先移除舊版，存檔會不見）
+def keystore = System.getenv("TXREPLAY_KEYSTORE")
+
+android {
+    namespace "tw.shapefuntion.txreplay"
+    compileSdk 36
+
+    defaultConfig {
+        applicationId "tw.shapefuntion.txreplay"
+        minSdk 30
+        targetSdk 36
+        versionCode 1
+        versionName "1.0"
+    }
+    sourceSets.main.assets.srcDirs = ["build-assets"]
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    signingConfigs {
+        if (keystore) {
+            release {
+                storeFile file(keystore)
+                storePassword System.getenv("TXREPLAY_KEYSTORE_PASSWORD")
+                keyAlias "txreplay"
+                keyPassword System.getenv("TXREPLAY_KEYSTORE_PASSWORD")
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
+            signingConfig keystore ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+    testOptions.unitTests.includeAndroidResources = true
+}
+
+def assetsReady = file("build-assets/data/minutes.bin")
+tasks.named("preBuild") {
+    doFirst {
+        if (!assetsReady.exists()) throw new GradleException("請先執行 python packaging/android_assets.py --demo（或 --data data.xz）")
+    }
+}
+
+dependencies {
+    implementation "androidx.activity:activity:1.10.1"
+    implementation "androidx.core:core:1.16.0"
+    implementation "androidx.webkit:webkit:1.14.0"
+    implementation "androidx.window:window-java:1.4.0"
+    testImplementation "junit:junit:4.13.2"
+    testImplementation "org.robolectric:robolectric:4.16"
+}
