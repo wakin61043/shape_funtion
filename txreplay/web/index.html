@@ -5,6 +5,31 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="/shared/icon.png">
 <title>台指期歷史模擬交易</title>
+<script>
+  // 剛啟動時程式正忙著讀歷史資料，偶爾會有檔案沒載到，畫面就停在「連線中」：自動重新整理。
+  // 必須直接寫在這裡，寫在外部檔案的話，那個檔案沒載到就沒用了。app.js 跑到最後會設定 replayBooted。
+  (() => {
+    const KEY = 'replay-reloads', MAX = 8;
+    let tries = 0, pending = false;
+    try { tries = Number(sessionStorage.getItem(KEY)) || 0; } catch (_) { /* 沒有 sessionStorage 就只重試這一次 */ }
+    const retry = () => {
+      if (pending) return;
+      pending = true;
+      if (tries >= MAX) {
+        const text = document.getElementById('load-text');
+        if (text) text.textContent = '畫面沒有載入完整，請按 F5 重新整理；還是不行就關掉程式再開一次。';
+        return;
+      }
+      try { sessionStorage.setItem(KEY, String(tries + 1)); } catch (_) { return; }
+      setTimeout(() => location.reload(), 700);
+    };
+    window.addEventListener('error', (e) => { if (e.target !== window && /^(SCRIPT|LINK)$/.test(e.target.tagName)) retry(); }, true);
+    window.addEventListener('load', () => {
+      if (!pending && window.replayBooted) try { sessionStorage.removeItem(KEY); } catch (_) { /* 沒有也沒關係 */ }
+    });
+    setTimeout(() => { if (!window.replayBooted) retry(); }, 10000);
+  })();
+</script>
 <link rel="stylesheet" href="/shared/theme.css">
 <link rel="stylesheet" href="style.css">
 </head>
