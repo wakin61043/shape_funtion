@@ -115,7 +115,19 @@
   async function post(url, data) {
     try { return (await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) })).ok; } catch (_) { return false; }
   }
-  const get = async (url) => { const r = await fetch(url); if (!r.ok) throw new Error(`${url} ${r.status}`); return r.json(); };
+  async function load(url) { // 連線瞬間被拒絕（程式正忙）就再試幾次；有回應但不是 200 不重試
+    for (let left = 6; ; left--) {
+      let r;
+      try { r = await fetch(url); } catch (err) {
+        if (!left) throw err;
+        await new Promise((done) => { setTimeout(done, 500); });
+        continue;
+      }
+      if (!r.ok) throw new Error(`${url} ${r.status}`);
+      return r;
+    }
+  }
+  const get = async (url) => (await load(url)).json();
 
   // ---- 播放 -------------------------------------------------------------------
   let lastFrame = 0, budget = 0, lastShow = 0, busy = false;
@@ -409,12 +421,13 @@
       await new Promise((r) => { setTimeout(r, 500); });
     }
     $('load-text').textContent = '讀取 K 棒…';
-    const [info, buffer] = await Promise.all([get('/api/data'), fetch('/api/minutes').then((r) => r.arrayBuffer())]);
+    const [info, buffer] = await Promise.all([get('/api/data'), load('/api/minutes').then((r) => r.arrayBuffer())]);
     data = { info, cols: T.Market.decode(buffer, info.count) };
     $('loading').hidden = true;
     await openNew();
   }
   setInterval(() => app.save(), 10000);
   document.addEventListener('visibilitychange', () => { if (document.hidden) app.save(); });
+  window.replayBooted = true; // 檔案都載到了，index.html 不用再重新整理
   boot().catch((err) => { console.error(err); $('load-text').textContent = `啟動失敗：${err.message}`; });
 })();

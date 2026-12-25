@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+import sys
 import threading
 import time
 from http import HTTPStatus
@@ -168,17 +169,26 @@ def make_handler(loader: Loader, saves: SaveStore, windows: Windows, stop: threa
     return Handler
 
 
+class HTTPServer(ThreadingHTTPServer):
+    # 預設只排 5 個連線。剛啟動時主程式忙著讀歷史資料，來不及接，Windows 會直接拒絕多出來的連線，網頁就缺檔案
+    request_queue_size = 128
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        if not isinstance(sys.exc_info()[1], ConnectionError):  # 視窗關掉或重新整理時連線中斷是正常的
+            super().handle_error(request, client_address)
+
+
 class ReplayServer:
     def __init__(self, loader: Loader, saves: SaveStore, port: int = 8777):
         self.windows = Windows()
         self._stop = threading.Event()
         handler = make_handler(loader, saves, self.windows, self._stop)
         try:
-            self.httpd = ThreadingHTTPServer(("127.0.0.1", port), handler)
+            self.httpd = HTTPServer(("127.0.0.1", port), handler)
         except OSError:
             log.warning("埠號 %d 已被占用，改用隨機埠號", port)
-            self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
-        self.httpd.daemon_threads = True
+            self.httpd = HTTPServer(("127.0.0.1", 0), handler)
 
     @property
     def url(self) -> str:

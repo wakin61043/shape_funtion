@@ -144,6 +144,11 @@ def test_server(server):
     assert call(server, "GET", "/../data.py")[0] == 404
 
 
+def test_many_connections_can_wait(server):
+    """剛啟動時主程式忙著讀資料，Windows 會拒絕排不進去的連線，網頁就停在「連線中」。"""
+    assert server.httpd.request_queue_size >= 64
+
+
 def test_page_references_exist():
     from html.parser import HTMLParser
 
