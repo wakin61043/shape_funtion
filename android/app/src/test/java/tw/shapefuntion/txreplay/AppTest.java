@@ -7,7 +7,13 @@ import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import android.graphics.Rect;
+import android.net.Uri;
+import android.view.ViewGroup;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebView;
 import java.io.File;
+import java.lang.reflect.Proxy;
 import java.util.List;
 import org.junit.Rule;
 import org.junit.Test;
@@ -18,8 +24,6 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.Shadows;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
-import android.webkit.WebView;
-import android.view.ViewGroup;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 35)
@@ -53,6 +57,26 @@ public class AppTest {
         assertEquals("{\"half\":true,\"vertical\":true,\"start\":374.9,\"end\":374.9}", Fold.json(new Rect(984, 0, 984, 2184), true, true, 0, 90, 2.625f));
         assertEquals("{\"half\":false,\"vertical\":false,\"start\":340.6,\"end\":340.6}", Fold.json(new Rect(0, 984, 2184, 984), false, false, 0, 90, 2.625f));
         assertEquals("null", Fold.json(null, 0, 0, 2.625f));
+    }
+
+    @Test
+    public void servesBuiltInFilesOnly() throws Exception {
+        ActivityController<MainActivity> app = Robolectric.buildActivity(MainActivity.class).setup();
+        ViewGroup content = app.get().findViewById(android.R.id.content);
+        WebView web = (WebView) ((ViewGroup) content.getChildAt(0)).getChildAt(0);
+        String site = "https://appassets.androidplatform.net";
+        for (String file : List.of("/index.html", "/app.css", "/shared/draw.js", "/data/info.json", "/data/minutes.bin")) {
+            WebResourceResponse response = web.getWebViewClient().shouldInterceptRequest(web, request(site + file));
+            assertNotNull(file, response);
+            assertTrue(file, response.getData().read() >= 0);
+        }
+        assertFalse(web.getWebViewClient().shouldOverrideUrlLoading(web, request(site + "/index.html")));
+        assertTrue(web.getWebViewClient().shouldOverrideUrlLoading(web, request("https://www.tradingview.com/")));
+    }
+
+    private static WebResourceRequest request(String url) {
+        return (WebResourceRequest) Proxy.newProxyInstance(AppTest.class.getClassLoader(), new Class<?>[] {WebResourceRequest.class},
+                (proxy, method, args) -> "getUrl".equals(method.getName()) ? Uri.parse(url) : null);
     }
 
     @Test
