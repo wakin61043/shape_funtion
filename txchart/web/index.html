@@ -16,6 +16,7 @@
   // 先套用上次的配色，避免開啟時閃一下預設色
   try { const t = localStorage.getItem('txchart-theme'); if (t) document.documentElement.dataset.theme = t; } catch (_) {}
 </script>
+<link rel="stylesheet" href="theme.css">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -122,6 +123,7 @@
 <script src="app.js"></script>
 <script src="overlays.js"></script>
 <script src="ma.js"></script>
+<script src="trend-calc.js"></script>
 <script src="trend.js"></script>
 <script src="rsi.js"></script>
 <script src="dmi.js"></script>
