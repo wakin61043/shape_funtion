@@ -1,0 +1,10 @@
+/* 電腦版視窗縮窄時的版面。手機 App 不用這個檔案，改用 android/web/app.css */
+@media (max-width: 1180px) { .clock { margin-left: 0; } .acct { grid-template-columns: repeat(4, auto); } }
+@media (max-width: 800px) {
+  body { height: auto; } main { display: block; } .left { display: block; } .chart-row { height: 52vh; }
+  .menu { margin-left: 0; } .acct { grid-template-columns: 1fr 1fr; } .acct div { display: flex; justify-content: space-between; }
+  .trade { border-left: 0; border-top: 6px solid var(--line); } .desk { height: 260px; } .split { display: none; } .tabs { overflow-x: auto; }
+  .ladder { height: 420px; flex: none; } .goto, #goto-btn { display: none; } .grid, .cfg, .stats { grid-template-columns: 1fr; } .quote { min-width: 0; }
+  .btn, .seg button { min-height: 34px; } .ladder { --row: 27px; }
+}
+@media (max-width: 760px) { .chart-row { flex-direction: column; } .drawbar { display: flex; } .drawbar .sep { width: 1px; } }

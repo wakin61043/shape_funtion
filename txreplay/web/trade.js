@@ -46,7 +46,11 @@ class TradeDesk {
     $('step').addEventListener('change', () => { app.prefs.ladder = this.step; app.savePrefs(); this.center = null; this.ladder(); });
     $('center').addEventListener('click', () => { this.center = null; this.ladder(); });
     $('cancel-all').addEventListener('click', () => app.act(() => { const n = this.broker.cancelAll(); app.toast(n ? `已刪除 ${n} 筆委託` : '沒有掛單'); }));
+    $('ladder').addEventListener('pointerdown', () => { this.pressing = true; });
+    // click 在 pointerup 之後才來（觸控會晚一點），等它處理完再恢復重畫
+    for (const name of ['pointerup', 'pointercancel']) window.addEventListener(name, () => { if (this.pressing) setTimeout(() => { this.pressing = false; if (app.engine) this.ladder(); }, 80); });
     $('ladder').addEventListener('click', (e) => {
+      this.pressing = false;
       const b = e.target.closest('button');
       if (!b) return;
       if (b.dataset.ids) { app.act(() => b.dataset.ids.split(',').forEach((id) => this.broker.cancel(Number(id)))); return; }
@@ -96,8 +100,9 @@ class TradeDesk {
   _html(id, html) { const el = this.$(id); if (el._html !== html) { el._html = html; el.innerHTML = html; } }
 
   ladder() {
-    const box = this.$('ladder'), step = this.step, last = this.broker.last, narrow = window.innerWidth <= 800;
-    const rows = Math.max(9, Math.floor(box.clientHeight / (narrow ? 27 : 21)));
+    const box = this.$('ladder'), step = this.step, last = this.broker.last;
+    if (this.pressing) return; // 手指或滑鼠按著時不重畫，放開才不會變成別的價位
+    const rows = Math.max(9, Math.floor(box.clientHeight / (parseFloat(getComputedStyle(box).getPropertyValue('--row')) || 21)));
     const row = (price) => Math.floor(price / step) * step, now = row(last), half = Math.floor(rows / 2);
     // 價格走到上下四分之一才重新置中；游標在上面時除非快跑出畫面，否則不動，避免點錯價位
     const off = this.center === null ? Infinity : Math.abs(now - this.center) / step;
@@ -249,9 +254,11 @@ class TradeDesk {
     };
     const [head, rows] = sets[tab];
     const text = [head, ...rows].map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\r\n');
+    const name = `台指期模擬_${{ orders: '委託', fills: '成交', trades: '平倉損益', days: '每日帳務' }[tab]}.csv`, file = '\ufeff' + text; // BOM：Excel 才會用 UTF-8 開
+    if (window.replayHost) { window.replayHost.saveFile(name, file); return; } // 手機 App：網頁不能直接下載，交給 App 存檔
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob(['\ufeff' + text], { type: 'text/csv;charset=utf-8' })); // BOM：Excel 才會用 UTF-8 開
-    a.download = `台指期模擬_${{ orders: '委託', fills: '成交', trades: '平倉損益', days: '每日帳務' }[tab]}.csv`;
+    a.href = URL.createObjectURL(new Blob([file], { type: 'text/csv;charset=utf-8' }));
+    a.download = name;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }

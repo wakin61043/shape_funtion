@@ -384,6 +384,26 @@ pyinstaller --noconfirm packaging/txreplay.spec
 存檔在 `%USERPROFILE%\.txchart\replay\`，1 分 K 快取在 `.txchart\cache\TXF_1m_*.json`。
 撮合與帳務在 `txreplay/web/core.js`，測試為 `node --test tests/replay_core.test.js`。
 
+### 手機 App（Android，為 Galaxy Z Fold7 設計）
+
+同一套模擬程式包成 Android App：行情內建在 App 裡、沒有網路權限，存檔留在手機。電腦版的網頁直接沿用，`android/web/` 只放手機才有的部分（`bridge.js` 代替本機伺服器、`layout.js` 與 `app.css` 處理摺疊版面）。
+
+| 狀態 | 版面 |
+| --- | --- |
+| 外螢幕、分割畫面 | 圖表在上，下方切換閃電下單、一般下單、部位紀錄、只看圖；分隔線可拖曳 |
+| 內螢幕攤平 | 圖表、部位明細、下單匣同時顯示 |
+| 半摺、摺痕直的 | 左半圖表、右半下單，內容不跨摺痕 |
+| 半摺、摺痕橫的（放桌上） | 上半圖表，下半播放與下單 |
+
+打包需要 JDK 17 以上、Gradle 8.14、Android SDK 36：
+
+```bash
+python packaging/android_assets.py --demo          # 隨機資料；真實行情用 --data data.xz（由 python -m txreplay --pack data.xz 產生）
+cd android && gradle assembleRelease               # 產出 app/build/outputs/apk/release/app-release.apk
+```
+
+簽章金鑰用環境變數 `TXREPLAY_KEYSTORE`、`TXREPLAY_KEYSTORE_PASSWORD` 指定；更新時要用同一把，手機才能直接覆蓋安裝並保留存檔，也要把 `versionCode` 加 1。含真實行情的 APK 不能公開散布，不要放進 repo 或 Releases。
+
 ## 已知限制
 
 - 程式啟動（或重新連線）當下那一分鐘，訂閱前已發生的成交要等那一分鐘走完、約 1 分鐘內才會補進來。

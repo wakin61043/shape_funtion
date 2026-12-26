@@ -11,3 +11,10 @@ cache/
 # 內建行情資料，不能公開
 txreplay/bundle/
 data.xz
+# Android App：build-assets 內含行情資料，不能公開；金鑰不能外流
+android/.gradle/
+android/app/build-assets/
+android/local.properties
+*.keystore
+*.jks
+*.apk
