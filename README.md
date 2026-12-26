@@ -369,7 +369,10 @@ pyinstaller --noconfirm packaging/txreplay.spec
   空白鍵播放／暫停、→ 下一根 K、＋－ 調速度、1～5 切換週期
 - **下單**：大台、小台、微台；閃電下單（價格階梯點選）與一般下單（市價、限價、觸價，ROD／IOC／FOK，只平倉）；
   停利、停損、移動停損、反手、全部刪單。圖上的停利、停損、委託線可以拖曳改價
-- **帳務**：未平倉、委託、成交、平倉損益、每日帳務、績效與權益曲線，可匯出 CSV。每場模擬自動存檔，之後可以接續
+- **帳務**：未平倉、委託、成交、平倉損益、每日帳務、績效與權益曲線，可以匯出。每場模擬自動存檔，之後可以接續
+- **匯出明細**：表格右上角「匯出明細」把整場模擬存成一個 Excel 檔，分成交易明細（每筆進出場、損益、累計）、成交紀錄、委託紀錄、未平倉、
+  每日帳務、績效摘要六個工作表；「此頁 CSV」只存目前的分頁。隱藏日期的模擬匯出後也只有第幾天。
+  電腦版存到瀏覽器的下載資料夾；手機版存到「下載／TXReplay」，並開啟分享選單。內容與格式在 `txreplay/web/export.js`
 - **設定**：初始資金、手續費、期交稅、滑價、保證金、只播日盤、隨機起始日、隱藏日期
 
 | 項目 | 規則 |
@@ -382,7 +385,7 @@ pyinstaller --noconfirm packaging/txreplay.spec
 | 結算日 | 第三個週三（遇休市順延）13:30 以最後成交價結算，也可設定自動轉倉。近月連續資料換月會有價差，轉倉時不計入損益 |
 
 存檔在 `%USERPROFILE%\.txchart\replay\`，1 分 K 快取在 `.txchart\cache\TXF_1m_*.json`。
-撮合與帳務在 `txreplay/web/core.js`，測試為 `node --test tests/replay_core.test.js`。
+撮合與帳務在 `txreplay/web/core.js`，測試為 `node --test tests/replay_core.test.js tests/replay_export.test.js`。
 
 ### 手機 App（Android，為 Galaxy Z Fold7 設計）
 

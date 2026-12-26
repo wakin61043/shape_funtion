@@ -5,11 +5,11 @@ import android.content.ContentValues;
 import android.net.Uri;
 import android.os.Environment;
 import android.provider.MediaStore;
+import android.util.Base64;
 import android.util.Log;
 import android.webkit.JavascriptInterface;
 import java.io.IOException;
 import java.io.OutputStream;
-import java.nio.charset.StandardCharsets;
 import org.json.JSONArray;
 
 /** 網頁裡的 window.AndroidReplay（用法見 android/web/bridge.js）。方法在 WebView 的背景執行緒執行。 */
@@ -52,13 +52,13 @@ final class Host {
         activity.runOnUiThread(() -> activity.bars(color, light));
     }
 
-    /** 存到「下載／TXReplay」，不需要儲存權限；同名時系統會自動加編號。 */
+    /** 存到「下載／TXReplay」，不需要儲存權限；同名時系統會自動加編號。存好後開分享選單，可以直接傳出去。 */
     @JavascriptInterface
-    public boolean saveFile(String name, String text) {
+    public boolean saveFile(String name, String type, String base64) {
         ContentResolver resolver = activity.getContentResolver();
         ContentValues values = new ContentValues();
         values.put(MediaStore.Downloads.DISPLAY_NAME, name);
-        values.put(MediaStore.Downloads.MIME_TYPE, "text/csv");
+        values.put(MediaStore.Downloads.MIME_TYPE, type);
         values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/TXReplay");
         Uri uri = null;
         try {
@@ -66,8 +66,10 @@ final class Host {
             if (uri == null) return false;
             try (OutputStream out = resolver.openOutputStream(uri)) {
                 if (out == null) return false;
-                out.write(text.getBytes(StandardCharsets.UTF_8));
+                out.write(Base64.decode(base64, Base64.DEFAULT));
             }
+            Uri saved = uri;
+            activity.runOnUiThread(() -> activity.share(saved, type));
             return true;
         } catch (IOException | RuntimeException e) {
             Log.w("TXReplay", "匯出失敗", e);

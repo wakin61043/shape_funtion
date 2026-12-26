@@ -79,7 +79,8 @@
     <section class="desk">
       <nav id="tabs" class="tabs" role="tablist">
         <button type="button" role="tab" data-tab="pos">未平倉</button><button type="button" role="tab" data-tab="orders">委託</button><button type="button" role="tab" data-tab="fills">成交</button><button type="button" role="tab" data-tab="trades">平倉損益</button><button type="button" role="tab" data-tab="days">每日帳務</button><button type="button" role="tab" data-tab="stats">績效</button>
-        <button id="csv" class="btn small" type="button">匯出 CSV</button>
+        <button id="csv" class="btn small" type="button" title="只匯出目前這個分頁">此頁 CSV</button>
+        <button id="export" class="btn small" type="button" title="把這場模擬的平倉、成交、委託、每日帳務與績效存成一個 Excel 檔">匯出明細</button>
       </nav>
       <div id="desk" class="desk-body" role="tabpanel"></div>
     </section>
@@ -152,6 +153,7 @@
 <script src="/shared/lightweight-charts.js"></script>
 <script src="/shared/trend-calc.js"></script>
 <script src="core.js"></script>
+<script src="export.js"></script>
 <script src="/shared/draw.js"></script>
 <script src="chart.js"></script>
 <script src="trade.js"></script>

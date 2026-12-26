@@ -2,6 +2,7 @@ package tw.shapefuntion.txreplay;
 
 import android.annotation.SuppressLint;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
@@ -144,6 +145,18 @@ public class MainActivity extends ComponentActivity {
     void keepAwake(boolean on) {
         if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    /** 匯出的檔案已經存好，這裡只是方便直接傳到雲端、訊息或用試算表 App 開；不分享按返回就好。 */
+    void share(Uri file, String type) {
+        if (isFinishing() || isDestroyed()) return;
+        Intent send = new Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, file).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        send.setClipData(ClipData.newRawUri(null, file)); // 讀取權限要跟著 ClipData 才會給到選中的 App
+        try {
+            startActivity(Intent.createChooser(send, null));
+        } catch (ActivityNotFoundException ignored) {
+            // 沒有可以分享的 App：檔案仍在下載資料夾
+        }
     }
 
     /** 系統列跟著 App 的配色。 */
