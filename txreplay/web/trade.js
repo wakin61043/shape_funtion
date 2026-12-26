@@ -71,6 +71,7 @@ class TradeDesk {
       this.table(true); // 不合規則時還原成原本的值
     });
     $('csv').addEventListener('click', () => this.csv());
+    $('export').addEventListener('click', () => this.excel());
   }
   _positionAction(e) {
     const { act, product, id } = e.target.dataset;
@@ -183,7 +184,7 @@ class TradeDesk {
     }), '目前沒有部位');
   }
   _orders() {
-    const { app } = this, names = { working: '委託中', filled: '全部成交', cancelled: '已取消', expired: '已失效', rejected: '已退單' };
+    const { app } = this, names = TXEXPORT.STATUS;
     const list = this.broker.s.orders.slice(-300).reverse().sort((a, b) => (b.status === 'working') - (a.status === 'working'));
     return this._table(['編號', '<時間', '<商品', '<買賣', '<種類', '口數', '委託價', '成交價', '<狀態', ''], list.map((o) => {
       const live = o.status === 'working', edit = (key) => (live ? `<input type="number" name="${key}" min="1" step="1" value="${o[key]}" data-amend="${o.id}" aria-label="${key === 'qty' ? '口數' : '委託價'}">` : key === 'price' && o.price === null ? '市價' : app.price(o[key]));
@@ -244,20 +245,23 @@ class TradeDesk {
     if (fit) this.equityChart.timeScale().fitContent();
   }
 
-  csv() {
-    const { app, broker: b, tab } = this, names = TXCORE.PRODUCTS, time = (t) => app.time(t);
-    const sets = {
-      orders: [['編號', '時間', '商品', '買賣', '種類', '條件', '口數', '委託價', '成交價', '狀態', '原因'], b.s.orders.map((o) => [o.id, time(o.time), names[o.product].name, o.side > 0 ? '買' : '賣', TXCORE.TYPES[o.type], o.tif, o.qty, o.price ?? '', o.fill ?? '', o.status, o.reason])],
-      fills: [['時間', '商品', '買賣', '口數', '成交價', '手續費', '期交稅', '平倉淨損益', '原因'], b.s.fills.map((f) => [time(f.time), names[f.product].name, f.side > 0 ? '買' : '賣', f.qty, f.price, f.fee, f.tax, f.net ?? '', f.reason])],
-      trades: [['進場時間', '出場時間', '商品', '多空', '口數', '進場價', '出場價', '點數', '毛損益', '費用', '淨損益', '最大浮盈點', '最大浮虧點', '出場原因'], b.s.trades.map((t) => [time(t.t0), time(t.t1), names[t.product].name, t.side > 0 ? '多' : '空', t.qty, t.entry, t.exit, t.points, t.gross, t.cost, t.net, t.mfe, t.mae, t.reason])],
-      days: [['交易日', '前日權益', '平倉損益', '手續費', '期交稅', '平倉筆數', '當日權益'], [...b.s.days, { ...b.s.today, end: b.account().equity }].map((d) => [app.time(d.day * 86400, 'D'), d.start, d.gross, d.fee, d.tax, d.trades, d.end])],
-    };
-    const [head, rows] = sets[tab];
-    const text = [head, ...rows].map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\r\n');
-    const name = `台指期模擬_${{ orders: '委託', fills: '成交', trades: '平倉損益', days: '每日帳務' }[tab]}.csv`, file = '\ufeff' + text; // BOM：Excel 才會用 UTF-8 開
-    if (window.replayHost) { window.replayHost.saveFile(name, file); return; } // 手機 App：網頁不能直接下載，交給 App 存檔
+  // ---- 匯出 ----
+  _sheets() { return TXEXPORT.sheets(this.broker, this.app.meta, (sec, tf) => this.app.time(sec, tf)); }
+  csv() { // 只有目前這個分頁
+    const sheet = this._sheets()[this.tab];
+    this._download(`台指期模擬_${sheet.name}.csv`, TXEXPORT.csv(sheet), 'text/csv');
+  }
+  excel() { // 整場模擬，每種明細一個工作表
+    const { s } = this.broker, { trades, fills, orders, positions, days, summary } = this._sheets();
+    if (!s.orders.length && !s.fills.length) { this.app.toast('這場模擬還沒有任何委託或成交，沒有明細可以匯出', true); return; }
+    const name = TXEXPORT.fileName(this.app.meta);
+    this._download(name, TXEXPORT.xlsx([trades, fills, orders, positions, days, summary]), TXEXPORT.XLSX);
+    if (!window.replayHost) this.app.toast(`已匯出 ${s.trades.length} 筆平倉、${s.fills.length} 筆成交：${name}`);
+  }
+  _download(name, data, type) {
+    if (window.replayHost) { window.replayHost.saveFile(name, data, type); return; } // 手機 App：網頁不能直接下載，交給 App 存檔
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([file], { type: 'text/csv;charset=utf-8' }));
+    a.href = URL.createObjectURL(new Blob([data], { type }));
     a.download = name;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);

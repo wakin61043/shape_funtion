@@ -28,8 +28,11 @@
   window.replayHost = {
     playing: (on) => native.keepAwake(on),
     theme: (color, light) => native.bars(color, light),
-    saveFile(name, text) {
-      const ok = native.saveFile(name, text);
+    saveFile(name, data, type) { // data 是文字或位元組；只能傳字串給 App，所以轉成 base64
+      const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data;
+      let binary = '';
+      for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+      const ok = native.saveFile(name, type, btoa(binary)); // 存好後 App 會開分享選單
       window.replay.toast(ok ? `已存到「下載／TXReplay」：${name}` : '匯出失敗，請確認手機還有儲存空間', !ok);
     },
   };

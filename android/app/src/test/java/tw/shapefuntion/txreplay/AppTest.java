@@ -1,19 +1,24 @@
 package tw.shapefuntion.txreplay;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
+import android.content.Intent;
 import android.graphics.Rect;
 import android.net.Uri;
+import android.os.Looper;
 import android.view.ViewGroup;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import java.io.File;
+import java.io.InputStream;
 import java.lang.reflect.Proxy;
+import java.util.Base64;
 import java.util.List;
 import org.junit.Rule;
 import org.junit.Test;
@@ -91,5 +96,23 @@ public class AppTest {
         app.pause().stop().start().resume();
         assertFalse(app.get().isFinishing());
         app.pause().stop().destroy();
+    }
+
+    @Test
+    public void exportSavesTheFileThenOffersToShareIt() throws Exception {
+        MainActivity app = Robolectric.buildActivity(MainActivity.class).setup().get();
+        byte[] bytes = {'P', 'K', 0, (byte) 0xff, 10};
+        String type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+        assertTrue(new Host(app, new SaveStore(tmp.getRoot())).saveFile("trades.xlsx", type, Base64.getEncoder().encodeToString(bytes)));
+
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        Intent chooser = Shadows.shadowOf(app).getNextStartedActivity();
+        assertEquals(Intent.ACTION_CHOOSER, chooser.getAction());
+        Intent send = chooser.getParcelableExtra(Intent.EXTRA_INTENT, Intent.class);
+        assertEquals(type, send.getType());
+        assertTrue((send.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0);
+        try (InputStream saved = app.getContentResolver().openInputStream(send.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class))) {
+            assertArrayEquals(bytes, saved.readAllBytes()); // 分享的就是剛存好的檔案
+        }
     }
 }
