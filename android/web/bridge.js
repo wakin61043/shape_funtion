@@ -25,7 +25,16 @@
   window.fetch = async (url, options = {}) => (String(url).startsWith('/api/') ? api(String(url), options.method === 'POST' ? options.body : undefined) : webFetch(url, options));
   window.EventSource = class {}; // 電腦版用來偵測視窗關閉，手機不需要
 
+  let picked = null; // 等使用者選檔
   window.replayHost = {
+    openFile: () => new Promise((done) => { picked = done; native.openFile(); }), // {name, bytes}、{error}，取消是 null
+    fileOpened(name, base64, error) { // App 選好檔案後呼叫
+      const done = picked;
+      picked = null;
+      if (!done) return;
+      if (error) done({ error }); else done(name === null ? null : { name, bytes: Uint8Array.from(atob(base64), (c) => c.charCodeAt(0)) });
+    },
+    review: (on) => window.replayLayout.review(on),
     playing: (on) => native.keepAwake(on),
     theme: (color, light) => native.bars(color, light),
     saveFile(name, data, type) { // data 是文字或位元組；只能傳字串給 App，所以轉成 base64

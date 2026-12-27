@@ -66,6 +66,11 @@
   }, true);
 
   window.replayLayout = {
+    review(on) { // 看匯入的明細時沒有下單匣，下方改放列表；離開時恢復原本的
+      tabs.querySelector('[data-pane="desk"]').textContent = on ? '明細列表' : '部位紀錄';
+      if (on && saved.pane === 'trade') { setPane('desk'); saved.back = 'trade'; save(); }
+      if (!on && saved.back) { const pane = saved.back; delete saved.back; setPane(pane); }
+    },
     fold(state) { fold = state; apply(); }, // null 或 {half, vertical, start, end}，單位是 CSS px
     keyboard(open) { root.classList.toggle('kb', open); apply(); },
     back() { // 返回鍵：先關對話框、收起繪圖工具；都沒有就回傳 false，由 App 縮到背景

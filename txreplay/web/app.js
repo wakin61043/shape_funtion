@@ -51,6 +51,7 @@
     // 執行一個帳戶操作：錯誤顯示在下單匣，成功就更新畫面
     act(fn) {
       $('msg').textContent = '';
+      if (this.meta.review) { this.toast('正在看匯入的明細，不能下單；要下單請按「換一場」', true); return false; }
       try { fn(); this.engine.broker.mark(); } catch (err) {
         if (!(err instanceof T.OrderError)) throw err;
         $('msg').textContent = err.message;
@@ -59,6 +60,19 @@
       } finally { this.drain(); this.chart.lines(); this.show(true); }
       this.dirty = true;
       return true;
+    },
+    pause() { if (this.playing) setPlaying(false); },
+    market: () => marketFor(false),
+    range: () => `${isoDay(data.cols.t[0])}～${isoDay(data.cols.t[data.info.count - 1])}`,
+    // 開啟匯入的明細：存成獨立的一筆，原本的模擬先存檔；同一份匯入過就接著用（畫過的線還在）
+    async openReview(id, review) {
+      if (busy) return;
+      await this.save();
+      const saved = (await get('/api/sessions').catch(() => [])).some((s) => s.id === id) ? await get(`/api/sessions/${id}`).catch(() => null) : null;
+      const mkt = marketFor(false);
+      setTf(10);
+      if (saved && saved.meta && saved.meta.review) { start(new T.Engine(mkt, saved.cfg, 0, saved), { ...saved.meta, review }); return; }
+      start(new T.Engine(mkt, { ...this.prefs.cfg, dayOnly: false }, TradeReview.end(review, mkt)), { id, name: '', blind: false, review });
     },
     pickPrice(price) { this.desk.setPrice(price); },
     // 取走撮合的通知；回傳要不要暫停
@@ -109,6 +123,11 @@
         name: this.meta.name, blind: this.meta.blind, saved: new Date().toISOString(), from: this.engine.startT, to: this.engine.minute, dayOnly: this.engine.cfg.dayOnly,
         capital: broker.cfg.capital, equity: Math.round(a.equity), trades: broker.s.trades.length,
       };
+      const { review } = this.meta;
+      if (review) {
+        const all = [...review.trades, ...review.opens];
+        summary.review = { file: review.file, count: all.length, gross: review.gross, net: review.trades.reduce((n, t) => n + t.net, 0), from: Math.min(...all.map((x) => x.t0)) / 60, to: Math.max(...all.map((x) => x.t1 ?? x.t0)) / 60 };
+      }
       const ok = await post(`/api/sessions/${this.meta.id}`, { summary, meta: this.meta, ...this.engine.save() });
       if (!ok) { this.dirty = true; this.toast('存檔失敗，請確認模擬程式還開著', true); }
     },
@@ -315,6 +334,7 @@
     $('dlg-new').close();
     app.chart.open(app.prefs.tf);
     app.chart.loadDrawings(engine.cfg.dayOnly);
+    app.review.open();
     app.show(true);
     app.dirty = true;
     app.save();
@@ -328,7 +348,7 @@
     $('n-capital').value = cfg.capital;
     $('n-session').value = cfg.dayOnly ? 'day' : 'all';
     cfgForm($('new-cfg'), cfg, 'n');
-    $('new-msg').textContent = '';
+    $('new-msg').textContent = $('import-msg').textContent = '';
     const { coarse, missing, demo } = data.info;
     $('data-note').textContent = `${demo ? '示範模式：價格是隨機產生的，不是真實行情。' : ''}可選 ${first} ～ ${last}。`
       + (coarse.length ? `${coarse.join('、')} 只有 5 分 K，這段期間以 5 分鐘為最小單位。` : '') + (missing.length ? `${missing.join('、')} 沒有資料，會直接跳過。` : '');
@@ -344,11 +364,17 @@
       const gain = s.equity - s.capital;
       info.textContent = s.name || '未命名';
       small.textContent = `${s.blind ? '隱藏日期' : `${isoDay(s.from)} 起，走到 ${isoDay(s.to)}`}・${s.dayOnly ? '日盤' : '日夜盤'}・權益 ${app.money(s.equity)}（${gain >= 0 ? '+' : ''}${app.money(gain)}）・${s.trades} 筆`;
+      if (s.review) {
+        const { file, count, gross, net, from, to } = s.review;
+        info.textContent = `匯入的明細：${file}`;
+        small.textContent = `${isoDay(from)} ～ ${isoDay(to)}・${count} 筆・${gross ? '損益（未扣費用）' : '淨損益'} ${net >= 0 ? '+' : ''}${app.money(net)}`;
+      }
       info.append(small);
-      const go = Object.assign(document.createElement('button'), { type: 'button', className: 'btn', textContent: '接續' });
+      const go = Object.assign(document.createElement('button'), { type: 'button', className: 'btn', textContent: s.review ? '開啟' : '接續' });
       go.addEventListener('click', async () => {
         try {
           const saved = await get(`/api/sessions/${s.id}`);
+          if (saved.meta.review) setTf(10);
           start(new T.Engine(marketFor(saved.cfg.dayOnly), saved.cfg, 0, saved), saved.meta);
         } catch (err) { console.error(err); $('new-msg').textContent = '這場模擬讀取失敗'; }
       });
@@ -412,6 +438,7 @@
     app.prefs = merge(PREFS, await get('/api/prefs').catch(() => ({})));
     app.chart = new ChartView(app);
     app.desk = new TradeDesk(app);
+    app.review = new TradeReview(app);
     app.desk.mode = app.prefs.mode; app.desk.product = app.prefs.product;
     $('step').value = String(app.prefs.ladder);
     $('pause-fill').checked = app.prefs.pauseFill; $('pause-open').checked = app.prefs.pauseOpen;

@@ -373,6 +373,10 @@ pyinstaller --noconfirm packaging/txreplay.spec
 - **匯出明細**：表格右上角「匯出明細」把整場模擬存成一個 Excel 檔，分成交易明細（每筆進出場、損益、累計）、成交紀錄、委託紀錄、未平倉、
   每日帳務、績效摘要六個工作表；「此頁 CSV」只存目前的分頁。隱藏日期的模擬匯出後也只有第幾天。
   電腦版存到瀏覽器的下載資料夾；手機版存到「下載／TXReplay」，並開啟分享選單。內容與格式在 `txreplay/web/export.js`
+- **匯入明細**：在開始畫面或表格右上角選檔，自動切到 10 分 K，標出每筆的進出場位置（▲ 做多進場、▼ 做空進場、■ 出場，虛線紅賺綠賠，分批進場每個點都標），
+  下方列表點一筆就跳到那裡，其他週期也看得到。可讀「匯出明細」的 Excel、它的交易明細或成交紀錄 CSV，以及自己整理的成交 CSV
+  （欄位 `time,product,side,price,lots` 或 時間、商品、買賣、口數、成交價；UTF-8 或 Big5），只有成交時用平均成本法配對。只支援大台、小台、微台。
+  匯入的明細另存成一筆，不影響原本的模擬；隱藏日期的模擬匯出的檔案沒有日期，無法匯入。讀檔在 `txreplay/web/import.js`，畫面在 `review.js`
 - **設定**：初始資金、手續費、期交稅、滑價、保證金、只播日盤、隨機起始日、隱藏日期
 
 | 項目 | 規則 |
@@ -385,7 +389,7 @@ pyinstaller --noconfirm packaging/txreplay.spec
 | 結算日 | 第三個週三（遇休市順延）13:30 以最後成交價結算，也可設定自動轉倉。近月連續資料換月會有價差，轉倉時不計入損益 |
 
 存檔在 `%USERPROFILE%\.txchart\replay\`，1 分 K 快取在 `.txchart\cache\TXF_1m_*.json`。
-撮合與帳務在 `txreplay/web/core.js`，測試為 `node --test tests/replay_core.test.js tests/replay_export.test.js`。
+撮合與帳務在 `txreplay/web/core.js`，測試為 `node --test tests/replay_core.test.js tests/replay_export.test.js tests/replay_import.test.js`。
 
 ### 手機 App（Android，為 Galaxy Z Fold7 設計）
 

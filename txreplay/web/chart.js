@@ -77,6 +77,24 @@ class ChartView {
     }, 0);
   }
 
+  // 把 t0～t1（秒）那段移到畫面中間，還沒載入就先往前載；太久以前、K 棒太多時回傳 false
+  reveal(t0, t1) {
+    const { engine: e, prefs } = this.app, { mkt } = e, s = this.series, minute = Math.floor(t0 / 60);
+    if (this.tf !== 'D' && s.length && minute < s.t[Math.min(200, s.length - 1)] && s.hasOlder) {
+      const bars = Math.ceil((e.i - mkt.find(minute)) / this.tf) + 600; // 多留一段給均線
+      if (bars > 200000) return false;
+      this.bars = Math.max(this.bars, bars);
+      s.rebuild(e.i, e.k, this.bars);
+      this.ind.configure(prefs);
+      this.drawAll();
+    }
+    const at = (sec) => { let lo = 0, hi = s.length - 1; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (s.t[mid] * 60 <= sec) lo = mid; else hi = mid - 1; } return lo; };
+    const a = at(t0), b = Math.max(a, at(t1)), width = Math.max(this.el.clientWidth < 600 ? 60 : 130, (b - a) * 1.5), mid = (a + b) / 2;
+    this.chart.timeScale().setVisibleLogicalRange({ from: mid - width / 2, to: mid + width / 2 });
+    this.candles.priceScale().applyOptions({ autoScale: true });
+    return true;
+  }
+
   // ---- 畫圖 ----
   bar(i) { const s = this.series; return { time: s.t[i] * 60, open: s.o[i], high: s.h[i], low: s.l[i], close: s.c[i] }; }
   vol(i) { const s = this.series; return { time: s.t[i] * 60, value: s.v[i], color: (s.c[i] >= s.o[i] ? this.up : this.down) + '99' }; }
@@ -250,6 +268,7 @@ class ChartView {
     this.priceLines = this.levels.map((l) => this.candles.createPriceLine({ price: l.price, title: l.title, color: l.color, lineWidth: 1, lineStyle: l.solid ? LineStyle.Solid : LineStyle.Dashed, axisLabelVisible: true }));
   }
   marks() {
+    if (this.app.review) this.app.review.place();
     const { mkt, broker } = this.app.engine, s = this.series, out = [];
     for (const f of broker.s.fills) {
       const i = mkt.find(Math.floor(f.time / 60)), at = i < mkt.n && mkt.t[i] * 60 <= f.time ? i : i - 1; // 成交所在的那一分鐘

@@ -4,9 +4,13 @@ import android.annotation.SuppressLint;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.Intent;
+import android.database.Cursor;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
+import android.provider.OpenableColumns;
+import android.util.Base64;
+import android.util.Log;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.webkit.RenderProcessGoneDetail;
@@ -18,6 +22,8 @@ import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import androidx.activity.ComponentActivity;
 import androidx.activity.OnBackPressedCallback;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.core.graphics.Insets;
 import androidx.core.util.Consumer;
 import androidx.core.view.ViewCompat;
@@ -29,10 +35,14 @@ import androidx.window.java.layout.WindowInfoTrackerCallbackAdapter;
 import androidx.window.layout.WindowInfoTracker;
 import androidx.window.layout.WindowLayoutInfo;
 import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import org.json.JSONObject;
 
 /** 整個 App 就是一個全螢幕網頁，內容全部來自 App 內建檔案。這裡負責摺疊狀態、系統列、鍵盤與返回鍵。 */
 public class MainActivity extends ComponentActivity {
     private static final String HOST = WebViewAssetLoader.DEFAULT_DOMAIN;
+    private static final int MAX_IMPORT = 20 * 1024 * 1024;
 
     private FrameLayout root;
     private WebView web;
@@ -40,6 +50,7 @@ public class MainActivity extends ComponentActivity {
     private boolean keyboard;
     private WindowLayoutInfo layoutInfo;
     private WindowInfoTrackerCallbackAdapter windowInfo;
+    private final ActivityResultLauncher<String[]> picker = registerForActivityResult(new ActivityResultContracts.OpenDocument(), this::sendFile);
     private final Consumer<WindowLayoutInfo> onLayoutInfo = info -> {
         layoutInfo = info;
         sendFold();
@@ -145,6 +156,52 @@ public class MainActivity extends ComponentActivity {
     void keepAwake(boolean on) {
         if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    void pickFile() {
+        try {
+            picker.launch(new String[] {"*/*"}); // CSV 在不同 App 存出來的類型不一樣，不限定；內容由網頁檢查
+        } catch (ActivityNotFoundException e) {
+            fileOpened(null, null, "這支手機沒有可以選檔案的 App");
+        }
+    }
+
+    /** 選好的檔案（取消是 null）讀進來交給網頁；檔案可能在雲端硬碟，要在背景讀。 */
+    private void sendFile(Uri file) {
+        if (file == null) {
+            fileOpened(null, null, null);
+            return;
+        }
+        new Thread(() -> {
+            String name = "明細", data = null, error = null;
+            try (InputStream in = getContentResolver().openInputStream(file)) {
+                byte[] bytes = in == null ? new byte[0] : in.readNBytes(MAX_IMPORT + 1);
+                if (bytes.length > MAX_IMPORT) error = "檔案太大了，請選交易明細的 Excel 或 CSV";
+                else data = Base64.encodeToString(bytes, Base64.NO_WRAP);
+                name = displayName(file, name);
+            } catch (IOException | RuntimeException e) {
+                Log.w("TXReplay", "讀檔失敗", e);
+                error = "讀不到這個檔案，請先下載到手機再選";
+            }
+            String title = name, base64 = data, message = error;
+            runOnUiThread(() -> fileOpened(title, base64, message));
+        }).start();
+    }
+
+    private String displayName(Uri file, String fallback) {
+        try (Cursor row = getContentResolver().query(file, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (row != null && row.moveToFirst() && row.getString(0) != null) return row.getString(0);
+        }
+        return fallback;
+    }
+
+    private void fileOpened(String name, String base64, String error) {
+        if (isDestroyed() || !ready) return;
+        web.evaluateJavascript("replayHost.fileOpened(" + quote(name) + "," + quote(base64) + "," + quote(error) + ")", null);
+    }
+
+    private static String quote(String text) {
+        return text == null ? "null" : JSONObject.quote(text);
     }
 
     /** 匯出的檔案已經存好，這裡只是方便直接傳到雲端、訊息或用試算表 App 開；不分享按返回就好。 */

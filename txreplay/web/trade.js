@@ -161,7 +161,7 @@ class TradeDesk {
 
   table(force = false) {
     document.querySelectorAll('#tabs [data-tab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === this.tab)));
-    this.$('csv').hidden = ['pos', 'stats'].includes(this.tab);
+    this.$('csv').hidden = ['pos', 'stats', 'review'].includes(this.tab);
     const desk = this.$('desk');
     // 正在改價格欄位時不要重畫，輸入才不會被蓋掉
     if (!force && desk.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;
@@ -193,6 +193,7 @@ class TradeDesk {
         names[o.status] + (o.reason ? `<span class="muted">（${o.reason}）</span>` : ''), live ? `<button class="btn small" type="button" data-act="cancel" data-id="${o.id}">刪單</button>` : ''];
     }), '還沒有委託');
   }
+  _review() { return this.app.review.html(); }
   _fills() {
     const { app } = this;
     return this._table(['<時間', '<商品', '<買賣', '口數', '成交價', '手續費', '期交稅', '平倉淨損益', '<原因'], this.broker.s.fills.slice(-300).reverse().map((f) => [app.time(f.time), TXCORE.PRODUCTS[f.product].name, this._side(f.side), f.qty, app.price(f.price), app.money(f.fee), app.money(f.tax), f.net === null ? '—' : app.pnl(f.net), f.reason]), '還沒有成交');
