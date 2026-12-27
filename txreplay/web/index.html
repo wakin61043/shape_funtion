@@ -78,7 +78,8 @@
     <div id="split" class="split" role="separator" aria-orientation="horizontal" aria-label="調整下方表格高度"></div>
     <section class="desk">
       <nav id="tabs" class="tabs" role="tablist">
-        <button type="button" role="tab" data-tab="pos">未平倉</button><button type="button" role="tab" data-tab="orders">委託</button><button type="button" role="tab" data-tab="fills">成交</button><button type="button" role="tab" data-tab="trades">平倉損益</button><button type="button" role="tab" data-tab="days">每日帳務</button><button type="button" role="tab" data-tab="stats">績效</button>
+        <button type="button" role="tab" data-tab="pos">未平倉</button><button type="button" role="tab" data-tab="orders">委託</button><button type="button" role="tab" data-tab="fills">成交</button><button type="button" role="tab" data-tab="trades">平倉損益</button><button type="button" role="tab" data-tab="days">每日帳務</button><button type="button" role="tab" data-tab="stats">績效</button><button type="button" role="tab" data-tab="review" id="tab-review" hidden>匯入的明細</button>
+        <button id="import" class="btn small" type="button" title="讀取交易明細的 Excel 或 CSV，在 K 線圖上標出進出場位置">匯入明細</button>
         <button id="csv" class="btn small" type="button" title="只匯出目前這個分頁">此頁 CSV</button>
         <button id="export" class="btn small" type="button" title="把這場模擬的平倉、成交、委託、每日帳務與績效存成一個 Excel 檔">匯出明細</button>
       </nav>
@@ -131,6 +132,7 @@
     <p id="new-msg" class="msg" role="alert"></p>
     <div class="actions"><button id="n-cancel" class="btn" type="button">取消</button><button class="btn primary" type="submit">開始模擬</button></div>
   </form>
+  <section id="import-box"><h2>看歷史交易明細</h2><p class="note">選「匯出明細」存的 Excel，或含時間、商品、買賣、口數、成交價的 CSV，會在 10 分 K 圖上標出每筆的進出場位置。</p><button id="n-import" class="btn" type="button">匯入明細</button><p id="import-msg" class="msg" role="alert"></p></section>
   <section id="saved"><h2>之前的模擬</h2><ul id="saved-list"></ul></section>
 </dialog>
 <dialog id="dlg-cfg" class="dlg">
@@ -147,6 +149,7 @@
   <div id="ind-form"></div>
   <div class="actions"><button id="i-close" class="btn primary" type="button">完成</button></div>
 </dialog>
+<input id="import-file" type="file" accept=".xlsx,.csv,.txt" hidden>
 <div id="loading" class="loading"><div><h1>台指期歷史模擬交易</h1><p id="load-text">連線中…</p><progress id="load-bar" max="1"></progress><p id="load-help" class="note"></p></div></div>
 
 <footer>歷史資料模擬，不會送出真實委託，過去走勢不代表未來。圖表元件：<a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts™</a></footer>
@@ -154,9 +157,11 @@
 <script src="/shared/trend-calc.js"></script>
 <script src="core.js"></script>
 <script src="export.js"></script>
+<script src="import.js"></script>
 <script src="/shared/draw.js"></script>
 <script src="chart.js"></script>
 <script src="trade.js"></script>
+<script src="review.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

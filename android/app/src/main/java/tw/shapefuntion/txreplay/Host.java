@@ -52,6 +52,12 @@ final class Host {
         activity.runOnUiThread(() -> activity.bars(color, light));
     }
 
+    /** 開系統的選檔畫面；選好後 MainActivity 會呼叫網頁的 replayHost.fileOpened()。 */
+    @JavascriptInterface
+    public void openFile() {
+        activity.runOnUiThread(activity::pickFile);
+    }
+
     /** 存到「下載／TXReplay」，不需要儲存權限；同名時系統會自動加編號。存好後開分享選單，可以直接傳出去。 */
     @JavascriptInterface
     public boolean saveFile(String name, String type, String base64) {

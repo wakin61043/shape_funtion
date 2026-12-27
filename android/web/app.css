@@ -17,7 +17,7 @@ main, .left { display: contents; }
 .split { height: 14px; display: grid; place-items: center; } .split::before { content: ""; width: 44px; height: 4px; border-radius: 2px; background: var(--muted); }
 input[type="range"] { height: 32px; } input[type="checkbox"] { width: 18px; height: 18px; flex: none; }
 td input { min-height: 32px; } .dlg { padding: 16px; } .dlg .actions { position: sticky; bottom: -16px; padding: 10px 0 16px; background: var(--panel); }
-#dlg-new[open] { display: flex; flex-direction: column; } #dlg-new > * { flex: none; } #dlg-new #saved { order: -1; margin: 0 0 16px; padding: 0 0 14px; border: 0; border-bottom: 1px solid var(--line); } #saved-list { max-height: 30dvh; overflow-y: auto; } /* 接續上一場放最上面 */
+#dlg-new[open] { display: flex; flex-direction: column; } #dlg-new > * { flex: none; } #dlg-new #saved { order: -2; margin: 0 0 16px; padding: 0 0 14px; border: 0; border-bottom: 1px solid var(--line); } #saved-list { max-height: 30dvh; overflow-y: auto; } /* 接續上一場放最上面 */
 .dlg footer { margin: 14px -16px -16px; padding: 8px 16px; }
 #legend { font-size: 11px; right: 66px; } .hint { display: none; } #type-hint { display: block; }
 
@@ -101,3 +101,13 @@ td input { min-height: 32px; } .dlg { padding: 16px; } .dlg .actions { position:
 :is([data-layout="cover"], [data-layout="book"]) .drawbar .sep { width: 1px; height: 24px; margin: 0 4px; }
 :is([data-layout="wide"], [data-layout="table"], [data-layout="land"]) .drawbar { display: grid; width: auto; height: auto; border-right: 1px solid var(--line); border-bottom: 0; overflow: hidden auto; }
 :is([data-layout="wide"], [data-layout="table"], [data-layout="land"]) .drawbar .sep { width: 28px; height: 1px; margin: 2px 0; }
+
+/* 看匯入的明細：沒有帳戶列與下單匣，列表用下單匣的位置（樣式隱藏在 style.css） */
+[data-layout="wide"][data-review] body { grid-template: "head" auto "chart" minmax(110px, 1fr) "play" auto "split" auto "desk" auto / minmax(0, 1fr); }
+[data-layout="book"][data-review] body { grid-template: "head . desk" auto "chart . desk" minmax(110px, 1fr) "play . desk" auto / var(--hinge-a) var(--hinge-gap) minmax(0, 1fr); }
+[data-layout="book"][data-review] .desk { height: auto; border-left: 1px solid var(--line); } [data-layout="book"][data-review] .split { display: none; }
+[data-layout="table"][data-review] body { grid-template: "head" auto "chart" calc(var(--hinge-a) - var(--head)) "." var(--hinge-gap) "play" auto "desk" minmax(0, 1fr) / minmax(0, 1fr); }
+[data-review] #panes [data-pane="trade"] { display: none; }
+#dlg-new #import-box { order: -1; margin: 0 0 16px; padding: 0 0 14px; border: 0; border-bottom: 1px solid var(--line); }
+:is([data-layout="cover"], [data-layout="land"]) .review-bar .file { display: none; }
+[data-trade] td { padding-block: 9px; } .review-bar .file { max-width: 60vw; }

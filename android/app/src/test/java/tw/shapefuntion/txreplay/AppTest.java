@@ -7,6 +7,7 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
+import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Rect;
 import android.net.Uri;
@@ -15,6 +16,7 @@ import android.view.ViewGroup;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.InputStream;
 import java.lang.reflect.Proxy;
@@ -29,6 +31,7 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.Shadows;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowActivity;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 35)
@@ -114,5 +117,37 @@ public class AppTest {
         try (InputStream saved = app.getContentResolver().openInputStream(send.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class))) {
             assertArrayEquals(bytes, saved.readAllBytes()); // 分享的就是剛存好的檔案
         }
+    }
+
+    @Test
+    public void importHandsTheChosenFileToThePage() throws Exception {
+        MainActivity app = Robolectric.buildActivity(MainActivity.class).setup().get();
+        ViewGroup content = app.findViewById(android.R.id.content);
+        WebView web = (WebView) ((ViewGroup) content.getChildAt(0)).getChildAt(0);
+        web.getWebViewClient().onPageFinished(web, "");
+        Uri file = Uri.parse("content://files/trades.csv");
+        Shadows.shadowOf(app.getContentResolver()).registerInputStream(file, new ByteArrayInputStream(new byte[] {'a', (byte) 0xff, 10}));
+
+        choose(app, new Intent().setData(file));
+        for (int i = 0; i < 100 && !script(web).startsWith("replayHost.fileOpened"); i++) {
+            Thread.sleep(20); // 在背景讀檔
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+        }
+        assertEquals("replayHost.fileOpened(\"明細\",\"Yf8K\",null)", script(web));
+        choose(app, null); // 沒選就返回
+        assertEquals("replayHost.fileOpened(null,null,null)", script(web));
+    }
+
+    private static String script(WebView web) {
+        return String.valueOf(Shadows.shadowOf(web).getLastEvaluatedJavascript());
+    }
+
+    private void choose(MainActivity app, Intent result) {
+        new Host(app, new SaveStore(tmp.getRoot())).openFile();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        ShadowActivity.IntentForResult started = Shadows.shadowOf(app).getNextStartedActivityForResult();
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT, started.intent.getAction());
+        Shadows.shadowOf(app).receiveResult(started.intent, result == null ? Activity.RESULT_CANCELED : Activity.RESULT_OK, result);
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
     }
 }
