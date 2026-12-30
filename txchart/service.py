@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections import Counter
+from concurrent.futures import Future
 from datetime import date, datetime, time, timedelta
 
 from .contracts import DISPLAY_SYMBOL, SETTLEMENT_CUTOFF, Contract, pick_front_month
@@ -31,6 +32,24 @@ from .store import CandleStore
 from .tape import MarketTape
 
 log = logging.getLogger(__name__)
+
+
+FETCH_SECONDS = 20.0  # 盤中補資料最多等這麼久
+FETCH_RETRY_SECONDS = (2.0, 5.0)  # 重連後補資料失敗，隔這麼久再試
+
+
+def with_timeout(call, seconds: float = FETCH_SECONDS):
+    """富果套件的查詢沒有逾時；網路剛斷、剛恢復時可能永遠等不到回應，不能讓即時行情跟著卡住。"""
+    result: Future = Future()
+
+    def run() -> None:
+        try:
+            result.set_result(call())
+        except Exception as exc:  # noqa: BLE001
+            result.set_exception(exc)
+
+    threading.Thread(target=run, name="fetch", daemon=True).start()
+    return result.result(seconds)
 
 
 NO_EXPIRY = date.max  # 股票、指數等沒有到期日的商品
@@ -179,11 +198,15 @@ class MarketDataService:
             if self._buffer is not None:
                 return
             self._buffer = []
-        try:
-            minutes = self._fetch_today(self.contract)
-        except Exception:  # noqa: BLE001
-            log.exception("重連回補失敗")
-            minutes = []
+        minutes = []
+        for delay in (*FETCH_RETRY_SECONDS, None):
+            try:
+                minutes = with_timeout(lambda: self._fetch_today(self.contract))
+                break
+            except Exception:  # noqa: BLE001
+                log.warning("重連回補失敗", exc_info=True)
+            if delay is None or self._stop.wait(delay):
+                break
         self._finish_backfill(minutes, replace_all=False)
 
     def _finish_backfill(self, minutes, replace_all: bool) -> None:
@@ -224,7 +247,7 @@ class MarketDataService:
         if now > minute + timedelta(minutes=5) or session_of(now, self.store.schedule) is None:
             self._partial_minute = None  # 一直拿不到，或已收盤（最後一根要含集合競價，不能只用單一根覆蓋）
             return
-        bar = next((b for b in self._fetch_today(self.contract) if b.time == minute), None)
+        bar = next((b for b in with_timeout(lambda: self._fetch_today(self.contract)) if b.time == minute), None)
         if bar is None:
             return
         self.store.upsert_minute(bar)
@@ -457,6 +480,6 @@ class ProductService(MarketDataService):
             current = bucket_start(now, 1, self.store.schedule)
             closed = now >= session_of(now, self.store.schedule).end
             have = {b.time: b for b in self.store.tail(1, 5)}
-            for b in self._fetch_today(self.contract)[-4:]:
+            for b in with_timeout(lambda: self._fetch_today(self.contract))[-4:]:
                 if (b.time < current or closed) and have.get(b.time) != b:
                     self.store.upsert_minute(b)

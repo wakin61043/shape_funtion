@@ -113,7 +113,48 @@ class SerialDeduper:
 STALE_SECONDS = 30.0
 # 其他商品可能好幾分鐘沒有成交，沒訊息不代表斷線：改成定時 ping（富果會回 pong），連 pong 都沒有才重連
 QUIET_STALE_SECONDS = 90.0
+# 連線加登入最多等這麼久
+CONNECT_SECONDS = 20.0
 PING_SECONDS = 25.0
+
+
+def connect_client(client, stop: threading.Event, timeout: float = CONNECT_SECONDS) -> None:
+    """連線並登入，失敗或逾時丟例外。
+
+    富果套件的 connect() 用空迴圈等登入結果；網路不通、連線根本沒建立時永遠等不到，會卡住不返回，
+    之後就再也不會重連。所以放到另一個執行緒跑，連不上時替它填入失敗結果，讓它結束。
+    """
+    from fugle_marketdata.websocket.client import AuthenticationState
+
+    closed, done = threading.Event(), threading.Event()
+    errors: list[Exception] = []
+    client.on("disconnect", lambda *a: closed.set())
+
+    def run() -> None:
+        try:
+            client.connect()
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+        finally:
+            done.set()
+
+    threading.Thread(target=run, name="fugle-connect", daemon=True).start()
+    deadline = time.monotonic() + timeout
+    reason = None
+    while not done.wait(0.05):
+        if reason is None:
+            reason = ("已停止" if stop.is_set() else "連線沒有建立" if closed.is_set()
+                      else "連線逾時" if time.monotonic() > deadline else None)
+        if reason is not None:
+            client.error = ConnectionError(reason)
+            client.auth_status = AuthenticationState.UNAUTHENTICATED
+    if reason is None and not errors:
+        return
+    try:
+        client.disconnect()  # 放棄的當下可能剛好連上了；富果限制同時連線數，一定要關掉
+    except Exception:  # noqa: BLE001
+        pass
+    raise ConnectionError(reason) if reason is not None else errors[0]
 
 
 class LiveFeed:
@@ -150,7 +191,8 @@ class LiveFeed:
         self._stop = threading.Event()
         self._disconnected = threading.Event()
         self._thread: threading.Thread | None = None
-        self._client = None
+        self._client = None  # 已經連上的連線
+        self._current = None  # 目前這條連線（含正在連的），用來分辨是誰斷線
         self.market = market
         self.schedule = schedule
         self.quiet = quiet
@@ -205,11 +247,12 @@ class LiveFeed:
         client = getattr(WebSocketClient(api_key=self.api_key), self.market)
         client.on("message", self._handle_message)
         # 只理會目前這條連線的斷線事件；主動丟掉的舊連線晚到的斷線通知不能把新連線一起判死
-        client.on("disconnect", lambda *a: self._handle_disconnect(*a) if self._client in (None, client) else None)
+        client.on("disconnect", lambda *a: self._handle_disconnect(*a) if self._current is client else None)
         client.on("error", lambda err: log.warning("WebSocket 錯誤：%s", err))
+        self._current = client
         self._disconnected.clear()
         self._last_message = time.monotonic()
-        client.connect()
+        connect_client(client, self._stop)
         self._client = client
         if self._stop.is_set():  # 連線途中商品就切走了：_run 會把這條連線關掉
             return
@@ -281,15 +324,16 @@ class LiveFeed:
                 self._connect_once()
                 backoff = 1.0
                 self._wait_until_dead()
+            except ConnectionError as exc:  # 網路不通：一直重試，不用每次印出整串錯誤
+                log.warning("WebSocket 連線失敗：%s", exc)
             except Exception:  # noqa: BLE001
                 log.exception("WebSocket 連線失敗")
+            self._close_client()  # 沒連成或已斷的那條要關乾淨，富果限制同時連線數
             if self._stop.is_set():
                 break
             log.info("%.0f 秒後重新連線", backoff)
             self._stop.wait(backoff)
             backoff = min(backoff * 2, self.max_backoff)
-        # 切換商品時可能正好在連線途中，stop() 還拿不到這條連線；富果限制同時連線數，一定要關掉
-        self._close_client()
 
     def _close_client(self) -> None:
         self.connected = False

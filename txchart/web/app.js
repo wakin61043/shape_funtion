@@ -18,6 +18,12 @@
   const DEFAULT_SYMBOL = 'F:TXF', SYMBOL_KEY = 'txchart-symbol';
   const TX_SCHEDULE = { day: [31500, 49500], night: [54000, 18000] };
   const viewer = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  // 同一個視窗重新載入（或被 Chrome 卸載後回來）前的代號，讓程式知道舊的那個已經不在了
+  let previousViewer = '';
+  try {
+    previousViewer = sessionStorage.getItem('txchart-viewer') || '';
+    sessionStorage.setItem('txchart-viewer', viewer);
+  } catch (_) {}
   let symbolId = DEFAULT_SYMBOL;
   try { symbolId = localStorage.getItem(SYMBOL_KEY) || DEFAULT_SYMBOL; } catch (_) {}
   let info = { id: symbolId, decimals: 0, schedule: TX_SCHEDULE, depth: true }; // 商品資訊（來自 /api/status）
@@ -375,7 +381,7 @@
   let es = null;
   function connect() {
     if (es) es.close();
-    es = new EventSource(api(`/api/stream?c=${viewer}`));
+    const cur = es = new EventSource(api(`/api/stream?c=${viewer}&p=${previousViewer}`));
     window.txchart.stream = es;
     if (window.txchart.onStream) window.txchart.onStream(es); // 五檔／成交明細
     es.addEventListener('open', () => {
@@ -394,6 +400,8 @@
     es.addEventListener('status', (e) => showStatus(JSON.parse(e.data)));
     es.addEventListener('error', () => {
       showStatus({ state: 'off' });
+      // 一般斷線瀏覽器會自己重連；被判定為永久失敗（CLOSED）時不會，要自己來，視窗在背景時也一樣
+      if (cur.readyState === EventSource.CLOSED) setTimeout(() => { if (es === cur) connect(); }, 3000);
       // 網頁版：可能是登入過期（401），檢查一下，需要就回登入頁
       fetch(api('/api/status')).then(needLogin).catch(() => {});
     });
@@ -411,6 +419,12 @@
     if (document.visibilityState !== 'visible') return;
     if (!es || es.readyState === EventSource.CLOSED) connect();
     load(true);
+  });
+  // Chrome 凍結過這個視窗：期間的推送可能丟了一部分，重新接上並補齊
+  document.addEventListener('resume', () => connect());
+  // 視窗真的關掉時通知程式。沒有通知的斷線（凍結、卸載）程式會當成視窗還在背景，不結束
+  window.addEventListener('pagehide', () => {
+    navigator.sendBeacon('/api/bye', new Blob([JSON.stringify({ c: viewer })], { type: 'application/json' }));
   });
   // 雲端免費主機一段時間沒有請求會休眠；畫面開著時每 4 分鐘問一下狀態，讓它保持醒著
   setInterval(() => {

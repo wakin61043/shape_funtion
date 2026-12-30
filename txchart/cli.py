@@ -266,14 +266,14 @@ def _paper_path(source):
 def cmd_app(args) -> int:
     from pathlib import Path
 
-    from .app.launch import open_window
+    from .app.launch import KEEP_ACTIVE_FLAGS, open_window
     from .app.server import ChartServer
 
     # 網頁版已經在背景常駐（例如開機自動啟動）：直接開視窗連過去，不再開第二條富果連線
     if not args.no_window and not args.demo and _already_serving(args.port):
         url = f"http://127.0.0.1:{args.port}/"
         print(f"看盤程式已在背景執行，直接開啟視窗：{url}")
-        open_window(url, Path.home() / ".txchart" / "browser-profile")
+        open_window(url, Path.home() / ".txchart" / "browser-profile", KEEP_ACTIVE_FLAGS)
         return 0
 
     if args.demo:
@@ -308,14 +308,19 @@ def cmd_app(args) -> int:
                          **_products(source, args.days))
     server.start()
     print(f"看盤程式已啟動：{server.url}（關閉視窗或按 Ctrl+C 結束）")
+    chrome, opened = None, time.monotonic()
     if not args.no_window:
-        open_window(server.url, Path.home() / ".txchart" / "browser-profile")
-    b = server.hub
+        chrome = open_window(server.url, Path.home() / ".txchart" / "browser-profile", KEEP_ACTIVE_FLAGS)
     try:
         while True:
             time.sleep(1)
-            # 視窗全部關閉 10 秒後自動結束
-            if not args.no_window and b.had_client and b.client_count == 0 and time.monotonic() - b.last_client_seen > 10:
+            if chrome is not None and chrome.poll() is not None:
+                # 一開就結束的，是把視窗交給已經開著的 Chrome；開了一陣子才結束，才是視窗都關了
+                if time.monotonic() - opened > 10:
+                    server.hub.forget_windows()
+                chrome = None
+            # 視窗全部關閉 10 秒後自動結束；縮到最小、被蓋住或視窗暫時斷線都不結束，富果連線照常保持
+            if not args.no_window and server.hub.all_closed():
                 print("視窗已關閉，結束程式")
                 break
     except KeyboardInterrupt:
@@ -404,9 +409,9 @@ def cmd_serve(args) -> int:
     if args.window:
         from pathlib import Path
 
-        from .app.launch import open_window
+        from .app.launch import KEEP_ACTIVE_FLAGS, open_window
 
-        open_window(f"http://127.0.0.1:{port}/", Path.home() / ".txchart" / "browser-profile")
+        open_window(f"http://127.0.0.1:{port}/", Path.home() / ".txchart" / "browser-profile", KEEP_ACTIVE_FLAGS)
     try:
         while True:
             time.sleep(1)

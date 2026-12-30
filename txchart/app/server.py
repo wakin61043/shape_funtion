@@ -5,6 +5,7 @@
 
 - GET /api/search?q=台積電[&kind=stock]  搜尋商品（stock、etf、index、future、option、warrant）
 - POST /api/open {"s": 商品代號, "c": 視窗代號}  切換商品：開始載入，並立刻釋放這個視窗原本看的商品
+- POST /api/bye {"c": 視窗代號}  視窗關閉（連線斷掉但沒有這個通知，表示視窗還在背景，程式不結束）
 - GET /api/bars*?tf=5[&limit=3000][&before=秒]  指定週期的 K 棒（tf：1、5、10、15、30、60、240 分，或 D、W、M＝日、週、月）；
                            有 limit 時只回最後 limit 根（before：只取早於這個時間的，往左拖時分批載入），more 表示更早還有
 - GET /api/bar_pos*?tf=5&ref=秒&t=秒,秒  繪圖用：各時間落在哪根 K（相對 ref 那根的根數差、該根與下一根時間），
@@ -423,7 +424,7 @@ def make_handler(hub: Hub, settings: SettingsStore, auth: Auth | None = None, ca
                 tape = getattr(source, "tape", None)
                 return self._json(tape.snapshot() if tape is not None else {"book": None, "trades": []})
             if url.path == "/api/stream":
-                return self._stream(room, q.get("c", [""])[0][:40])
+                return self._stream(room, q.get("c", [""])[0][:40], q.get("p", [""])[0][:40])
             if url.path == "/api/paper" and paper is not None:
                 return self._json(paper.state())
             if url.path == "/api/order/quote":
@@ -455,6 +456,9 @@ def make_handler(hub: Hub, settings: SettingsStore, auth: Auth | None = None, ca
                 for room in hub.rooms():
                     room.source.store.set_daily_night(result["daily_night"])  # 有變才會重算日週月 K
                 return self._json(result)
+            if url.path == "/api/bye":
+                hub.bye(str(body.get("c", ""))[:40] if isinstance(body, dict) else "")
+                return self._json({"ok": True})
             if url.path == "/api/open":
                 body = body if isinstance(body, dict) else {}
                 hub.leave(str(body.get("c", ""))[:40])
@@ -491,13 +495,13 @@ def make_handler(hub: Hub, settings: SettingsStore, auth: Auth | None = None, ca
                 return self._json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
             return self._json(out)
 
-        def _stream(self, room: Room, viewer: str) -> None:
+        def _stream(self, room: Room, viewer: str, previous: str = "") -> None:
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
             self.send_header("Connection", "keep-alive")
             self.send_header("X-Accel-Buffering", "no")  # 雲端反向代理不要緩衝
             self.end_headers()
-            q = hub.join(room, viewer)
+            q = hub.join(room, viewer, is_direct_local(self.client_address[0], self.headers), previous)
             try:
                 first = f"event: status\ndata: {json.dumps(room.source.status(), ensure_ascii=False)}\n\n"
                 self.wfile.write(first.encode())
@@ -518,6 +522,11 @@ def make_handler(hub: Hub, settings: SettingsStore, auth: Auth | None = None, ca
                 hub.drop(room, q)
 
     return Handler
+
+
+class _HTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    request_queue_size = 128  # 預設 5：視窗重新連線、同時送出好幾個請求時，Windows 會直接拒絕排不進去的
 
 
 class ChartServer:
@@ -544,13 +553,12 @@ class ChartServer:
         self.paper.subscribe(self._push_paper)
         handler = make_handler(self.hub, self.settings, self.auth, catalog, self.paper)
         try:
-            self.httpd = ThreadingHTTPServer((host, port), handler)
+            self.httpd = _HTTPServer((host, port), handler)
         except OSError:
             if not fallback_port:
                 raise
             log.warning("埠號 %d 已被占用，改用隨機埠號", port)
-            self.httpd = ThreadingHTTPServer((host, 0), handler)
-        self.httpd.daemon_threads = True
+            self.httpd = _HTTPServer((host, 0), handler)
 
     def _push_paper(self, event: str, data: dict) -> None:
         for room in self.hub.rooms():  # 看別的商品時，模擬部位的損益也要更新

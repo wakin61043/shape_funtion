@@ -58,6 +58,7 @@ class Hub:
         self._stop = threading.Event()
         self.last_client_seen = time.monotonic()
         self.had_client = False
+        self._windows: set[str] = set()  # 這台電腦上還沒關掉的視窗（連線暫時斷了也算）
 
     # ---- 商品 ---------------------------------------------------------------
     def get(self, sid: str | None) -> Room:
@@ -107,13 +108,19 @@ class Hub:
                     self._close(room)
 
     # ---- 視窗 ---------------------------------------------------------------
-    def join(self, room: Room, viewer: str = ""):
-        """視窗開始接收推送。同一個視窗先前看別的商品時，舊的那條立刻結束（不必等連線逾時才空出名額）。"""
+    def join(self, room: Room, viewer: str = "", local: bool = False, previous: str = ""):
+        """視窗開始接收推送。同一個視窗先前看別的商品時，舊的那條立刻結束（不必等連線逾時才空出名額）。
+
+        local：這台電腦上的視窗；previous：同一個視窗重新載入前的代號。
+        """
         with self._lock:
             self.leave(viewer)
             q = room.broadcaster.add_client()
             if viewer:
                 self._viewers[viewer] = (room, q)
+                if local:
+                    self._windows.discard(previous)
+                    self._windows.add(viewer)
             self.had_client = True
             return q
 
@@ -122,6 +129,26 @@ class Hub:
             room, q = self._viewers.pop(viewer, (None, None))
             if room is not None:
                 self.drop(room, q)
+
+    def bye(self, viewer: str) -> None:
+        """視窗真的關掉了（網頁關閉時通知）。"""
+        with self._lock:
+            self._windows.discard(viewer)
+            self.leave(viewer)
+
+    def forget_windows(self) -> None:
+        """看盤用的 Chrome 整個結束了：來不及通知的視窗也算關掉。"""
+        with self._lock:
+            self._windows.clear()
+
+    def all_closed(self, seconds: float = 10) -> bool:
+        """視窗都關掉了嗎。
+
+        只是連線斷掉不算：視窗在背景時可能被 Chrome 凍結、卸載，這時程式要繼續連著富果，等視窗回來。
+        """
+        with self._lock:
+            return (self.had_client and not self._windows and self.client_count == 0
+                    and time.monotonic() - self.last_client_seen > seconds)
 
     def drop(self, room: Room, q) -> None:
         """推送連線結束（視窗關了、或改看別的商品）。"""
